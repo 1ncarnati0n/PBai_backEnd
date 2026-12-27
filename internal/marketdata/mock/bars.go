@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	barCount = 1000
+	barCount = marketdata.ChartWindow
 	// ShortCode is listed too recently for the longest moving average.
 	ShortCode = "379810"
 	shortBars = 90
@@ -26,6 +26,10 @@ const (
 // DailyBars invents a repeatable series for each mock listing: weekdays up to
 // today, walking back from its last price.
 func (p *Provider) DailyBars(ctx context.Context, m domain.Market, code string) (domain.BarSet, error) {
+	return p.HistoryBars(ctx, m, code, 1)
+}
+
+func (p *Provider) HistoryBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
 	all, err := p.listings(ctx)
 	if err != nil {
 		return domain.BarSet{}, err
@@ -38,7 +42,7 @@ func (p *Provider) DailyBars(ctx context.Context, m domain.Market, code string) 
 	if err != nil {
 		return domain.BarSet{}, err
 	}
-	places, n := int32(0), barCount
+	places, n := int32(0), barCount*depth
 	if m == domain.MarketUS {
 		places = 2
 	}

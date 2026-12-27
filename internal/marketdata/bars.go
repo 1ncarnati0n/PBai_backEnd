@@ -11,10 +11,15 @@ import (
 // RecentCount is about three months of trading days, and an unfinished one.
 const RecentCount = 64
 
+// A chart expands by requesting a new complete set, never by joining adjusted prices from different downloads.
+const ChartWindow = 1000
+const MaxChartDepth = 8
+
 // BarReader downloads adjusted daily bars. The provider fills Provider,
 // Adjusted and Bars; the app stamps the rest.
 type BarReader interface {
 	DailyBars(ctx context.Context, m domain.Market, code string) (domain.BarSet, error)
+	HistoryBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error)
 	// RecentBars is the end of DailyBars in one call: at least RecentCount of them when there are.
 	RecentBars(ctx context.Context, m domain.Market, code string) (domain.BarSet, error)
 }
