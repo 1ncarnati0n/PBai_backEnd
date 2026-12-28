@@ -52,9 +52,20 @@ type BacktestWeight struct {
 	Pct   decimal.Decimal `json:"pct"`
 }
 
+const KRAsset BacktestAsset = "kr_asset"
+
+type BacktestPlan struct {
+	KoreaCode   string          `json:"koreaCode" maxLength:"6"`
+	KoreaPct    decimal.Decimal `json:"koreaPct"`
+	MonthlyKRW  decimal.Decimal `json:"monthlyKrw"`
+	ExchangePct decimal.Decimal `json:"exchangePct"`
+	ExpensePct  decimal.Decimal `json:"expensePct"`
+}
+
 // BacktestSpec is everything that decides a backtest's result, besides the data.
 type BacktestSpec struct {
-	Weights          []BacktestWeight `json:"weights" minItems:"1" maxItems:"4" doc:"Adds up to 100"`
+	Plan             *BacktestPlan    `json:"plan,omitempty"`
+	Weights          []BacktestWeight `json:"weights" minItems:"0" maxItems:"4" doc:"Adds up to 100 with plan.koreaPct"`
 	Rebalance        string           `json:"rebalance" enum:"none,monthly,yearly" doc:"When weights are brought back"`
 	TrendMonths      int              `json:"trendMonths" minimum:"0" maximum:"24" doc:"At each month's end, hold bills instead of any asset at or below its average over this many month ends; 0 is off"`
 	From             string           `json:"from" doc:"First month, 2006-01; empty for the earliest the data allows"`

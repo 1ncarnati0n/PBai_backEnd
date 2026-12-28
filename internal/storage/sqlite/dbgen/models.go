@@ -68,6 +68,17 @@ type Bar struct {
 	Volume    string
 }
 
+type BarPair struct {
+	AdjustedID string
+	RawID      string
+}
+
+type BarPayload struct {
+	SetID  string
+	Digest string
+	Owner  string
+}
+
 type BarSet struct {
 	ID         string
 	Market     string
@@ -82,6 +93,14 @@ type Candidate struct {
 	RunID string
 	At    string
 	Body  string
+}
+
+type CandidateReview struct {
+	ID          int64
+	CandidateID string
+	At          string
+	Verdict     string
+	Reason      string
 }
 
 type ChartLine struct {

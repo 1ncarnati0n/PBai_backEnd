@@ -34,6 +34,7 @@ type ComparedKey struct {
 }
 
 type CompareItem struct {
+	Factors *analytics.Factors `json:"factors,omitempty"`
 	ComparedKey
 	BarSetID   string             `json:"barSetId"`
 	Currency   domain.Currency    `json:"currency" enum:"KRW,USD" doc:"Returns are in this currency; exchange rates are not applied"`
@@ -127,7 +128,17 @@ func (c *Charts) Compare(ctx context.Context, securities []string, from, to stri
 	}
 	slices.Sort(view.Dates)
 
+	slices.Sort(shared)
+	aligned := make([][]analytics.Close, len(closes))
+	sameCurrency := true
 	for i, line := range closes {
+		sameCurrency = sameCurrency && view.Items[i].Currency == view.Items[0].Currency
+		if len(shared) >= 61 {
+			for _, date := range shared[len(shared)-61:] {
+				j, _ := slices.BinarySearchFunc(line, date, func(d analytics.Close, s string) int { return strings.Compare(d.Date, s) })
+				aligned[i] = append(aligned[i], line[j])
+			}
+		}
 		line = slices.DeleteFunc(line, func(d analytics.Close) bool { return d.Date < view.From || d.Date > view.To })
 		item := &view.Items[i]
 		item.StartClose, item.EndClose = line[0].Price, line[len(line)-1].Price
@@ -138,6 +149,9 @@ func (c *Charts) Compare(ctx context.Context, securities []string, from, to stri
 			v := analytics.ChangePct(item.StartClose, d.Price)
 			item.Values[at] = &v
 		}
+	}
+	for i, f := range analytics.Screen(aligned, sameCurrency) {
+		view.Items[i].Factors = &f
 	}
 	return view, nil
 }

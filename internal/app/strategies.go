@@ -377,6 +377,9 @@ func (s *Strategies) Register(ctx context.Context, card domain.StrategyCard) (St
 	if card.Spec, err = normalise(card.Spec); err != nil {
 		return StrategiesView{}, err
 	}
+	if card.Spec.Plan != nil {
+		return bad("국내 종목과 적립·비용 설정은 백테스트 전용입니다")
+	}
 	// Only to refuse what could never be tested; the figures are not looked at.
 	m, _, err := s.backtests.ready(ctx)
 	if err != nil {

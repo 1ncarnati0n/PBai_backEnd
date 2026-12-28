@@ -60,6 +60,9 @@ func TestMadeUpPaperIsMendedOrScreenedOut(t *testing.T) {
 	if err != nil || len(r.Candidates) != 1 || len(r.Candidates[0].Problems) != 0 || !r.Candidates[0].Citations[0].Found || r.Unread != 0 {
 		t.Fatalf("%v %+v", err, r)
 	}
+	if len(r.Evaluations) != 1 || r.Evaluations[0].Model == "" || r.Evaluations[0].Invented || r.Evaluations[0].Total != 1 || r.Evaluations[0].Passed != 1 {
+		t.Fatalf("final answer not evaluated: %+v", r.Evaluations)
+	}
 	// Nothing was registered or tested on the way, and nothing of the account went out.
 	if s, err := a.sources.Strategies.List(ctx); err != nil || len(s.Items) != 0 {
 		t.Errorf("%v %+v", err, s)

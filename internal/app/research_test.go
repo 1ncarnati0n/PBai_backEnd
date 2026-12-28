@@ -193,3 +193,28 @@ func TestPaperID(t *testing.T) {
 		}
 	}
 }
+
+func TestCachedPaperCannotOverrideNewEvidence(t *testing.T) {
+	s, index, _ := newResearch(t)
+	if _, err := s.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const id = "doi:10.1000/a"
+	d := draft(id, "Trend Rules: A Long Look", quoteA)
+	twice := d
+	twice.Citations = append(twice.Citations, d.Citations[0])
+	check := func(candidate Draft) {
+		t.Helper()
+		list, err := s.Check(ctx, []Draft{candidate})
+		if err != nil || len(list) != 1 || len(list[0].Problems) == 0 {
+			t.Fatal("unsupported claim passed", err)
+		}
+	}
+	check(twice)
+	paper := index.papers[id]
+	paper.Abstract = "A corrected result with different evidence."
+	index.papers[id] = paper
+	check(d)
+	delete(index.papers, id)
+	check(d)
+}

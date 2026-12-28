@@ -36,19 +36,22 @@ func (p *Provider) DailyBars(ctx context.Context, m domain.Market, code string) 
 }
 
 func (p *Provider) HistoryBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
-	return p.bars(ctx, m, code, strconv.Itoa(pageSize), maxPages*depth)
+	return p.bars(ctx, m, code, strconv.Itoa(pageSize), maxPages*depth, true)
 }
 
 func (p *Provider) RecentBars(ctx context.Context, m domain.Market, code string) (domain.BarSet, error) {
-	return p.bars(ctx, m, code, strconv.Itoa(marketdata.RecentCount), 1)
+	return p.bars(ctx, m, code, strconv.Itoa(marketdata.RecentCount), 1, true)
 }
 
-func (p *Provider) bars(ctx context.Context, m domain.Market, code, count string, pages int) (domain.BarSet, error) {
+func (p *Provider) RawBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
+	return p.bars(ctx, m, code, strconv.Itoa(pageSize), maxPages*depth, false)
+}
+func (p *Provider) bars(ctx context.Context, m domain.Market, code, count string, pages int, adjusted bool) (domain.BarSet, error) {
 	zone, err := m.Zone()
 	if err != nil {
 		return domain.BarSet{}, err
 	}
-	q := url.Values{"symbol": {code}, "interval": {"1d"}, "count": {count}, "adjusted": {"true"}}
+	q := url.Values{"symbol": {code}, "interval": {"1d"}, "count": {count}, "adjusted": {strconv.FormatBool(adjusted)}}
 	var bars []domain.Bar // newest first, as Toss sends them
 	for range pages {
 		var page struct {
@@ -72,7 +75,7 @@ func (p *Provider) bars(ctx context.Context, m domain.Market, code, count string
 	}
 	slices.Reverse(bars)
 	// CheckBars also catches pages that overlap or do not move back.
-	return domain.BarSet{Provider: "toss", Adjusted: true, Bars: bars}, marketdata.CheckBars(bars)
+	return domain.BarSet{Provider: "toss", Adjusted: adjusted, Bars: bars}, marketdata.CheckBars(bars)
 }
 
 func (c candle) toDomain(m domain.Market, zone *time.Location) (domain.Bar, error) {

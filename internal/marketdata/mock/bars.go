@@ -86,3 +86,10 @@ func (p *Provider) RecentBars(ctx context.Context, m domain.Market, code string)
 	}
 	return s, err
 }
+
+// The mock series has no splits. The two captures intentionally have identical prices.
+func (p *Provider) RawBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
+	s, err := p.HistoryBars(ctx, m, code, depth)
+	s.Adjusted = false
+	return s, err
+}

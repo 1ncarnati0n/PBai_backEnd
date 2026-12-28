@@ -16,6 +16,11 @@ type Config struct {
 	DBDir    string `env:"PBAI_DB_DIR" envDefault:"data"`
 	Addr     string `env:"PBAI_ADDR" envDefault:"127.0.0.1:8780"`
 	APIToken string `env:"PBAI_API_TOKEN,required,notEmpty"`
+	// KIS is opt-in and limited to Korean minute quotes.
+	KISMinutes bool   `env:"PBAI_KIS_MINUTES" envDefault:"false"`
+	KISKey     string `env:"KIS_APP_KEY"`
+	KISSecret  string `env:"KIS_APP_SECRET"`
+	KISEnv     string `env:"KIS_ENV" envDefault:"real"`
 	// Toss credentials, required for live. Named as in the user's .env, without PBAI_.
 	TossClientID     string `env:"TOSS_CLIENT_ID"`
 	TossClientSecret string `env:"TOSS_CLIENT_SECRET"`
@@ -45,6 +50,9 @@ func Load() (Config, error) {
 	}
 	if c.Source == "live" && (c.TossClientID == "" || c.TossClientSecret == "") {
 		return c, errors.New("PBAI_SOURCE=live needs TOSS_CLIENT_ID and TOSS_CLIENT_SECRET")
+	}
+	if c.Source == "live" && c.KISMinutes && (c.KISKey == "" || c.KISSecret == "" || c.KISEnv != "real") {
+		return c, errors.New("KIS minute fallback requires KIS_ENV=real, KIS_APP_KEY and KIS_APP_SECRET")
 	}
 	if c.History == "" {
 		c.History = map[string]string{"mock": "mock", "live": "public"}[c.Source]

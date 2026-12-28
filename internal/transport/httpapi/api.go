@@ -23,6 +23,7 @@ import (
 // Deps are what the handlers call. The OpenAPI exporter passes a zero value:
 // it only needs the operations registered, never run.
 type Deps struct {
+	Intraday      *app.Intraday
 	Version       string
 	Source        string
 	SchemaVersion int64
@@ -68,6 +69,7 @@ func NewAPI(r chi.Router, d Deps) huma.API {
 	register(api, d)
 	registerPortfolio(api, d)
 	registerCharts(api, d)
+	registerMinutes(api, d)
 	registerLines(api, d)
 	registerSecurities(api, d)
 	registerPrinciples(api, d)
@@ -98,7 +100,7 @@ func NewHandler(d Deps, token string, allowedOrigins []string) http.Handler {
 	})
 	r.Use(recheck(d.Recheck))
 	NewAPI(r, d)
-	return r
+	return withTrades(r, d.Intraday, token, allowedOrigins)
 }
 
 type HealthOutput struct {

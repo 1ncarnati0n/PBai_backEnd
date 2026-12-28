@@ -169,6 +169,13 @@ func (a *Agent) propose(ctx context.Context, run domain.AgentRun, papers []app.S
 			a.log.Error("could not check candidates", "run", run.ID, "err", err)
 			return fail("후보를 확인하지 못했습니다. 다시 해 보세요")
 		}
+		for i := range found {
+			found[i].Model = reply.Model
+			if found[i].Model == "" {
+				found[i].Model = a.model.Name()
+			}
+			found[i].Invented = a.model.Invented()
+		}
 		var wrong strings.Builder
 		for _, c := range found {
 			for _, p := range c.Problems {

@@ -2,6 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,11 +15,30 @@ import (
 
 // AddBarSet inserts the set and all its bars, or nothing.
 func (s *Store) AddBarSet(ctx context.Context, set domain.BarSet) error {
+	return s.addSets(ctx, set)
+}
+func (s *Store) AddChartPair(ctx context.Context, adjusted, raw domain.BarSet) error {
+	return s.addSets(ctx, adjusted, raw)
+}
+func (s *Store) addSets(ctx context.Context, sets ...domain.BarSet) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	for _, set := range sets {
+		if err := s.insertSeries(ctx, tx, set); err != nil {
+			return err
+		}
+	}
+	if len(sets) == 2 {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO bar_pairs VALUES (?,?)", sets[0].ID, sets[1].ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+func (s *Store) insertSeries(ctx context.Context, tx *sql.Tx, set domain.BarSet) error {
 	q := s.q.WithTx(tx)
 	adjusted := int64(0)
 	if set.Adjusted {
@@ -26,6 +49,24 @@ func (s *Store) AddBarSet(ctx context.Context, set domain.BarSet) error {
 	}); err != nil {
 		return err
 	}
+	payload, err := json.Marshal(set.Bars)
+	if err != nil {
+		return err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+	var owner string
+	err = tx.QueryRowContext(ctx, "SELECT owner FROM bar_payloads WHERE digest=? LIMIT 1", digest).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		owner = set.ID
+	} else if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO bar_payloads VALUES (?,?,?)", set.ID, digest, owner); err != nil {
+		return err
+	}
+	if owner != set.ID {
+		return nil
+	}
 	for _, b := range set.Bars {
 		if err := q.InsertBar(ctx, dbgen.InsertBarParams{
 			SetID: set.ID, TradeDate: b.Date,
@@ -34,7 +75,7 @@ func (s *Store) AddBarSet(ctx context.Context, set domain.BarSet) error {
 			return fmt.Errorf("bar %s: %w", b.Date, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) BarSet(ctx context.Context, id string) (domain.BarSet, error) {
@@ -46,13 +87,20 @@ func (s *Store) BarSet(ctx context.Context, id string) (domain.BarSet, error) {
 	if err != nil {
 		return domain.BarSet{}, err
 	}
-	rows, err := s.q.ListBars(ctx, id)
+	var owner string
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE((SELECT owner FROM bar_payloads WHERE set_id=?),?)", id, id).Scan(&owner); err != nil {
+		return domain.BarSet{}, err
+	}
+	rows, err := s.q.ListBars(ctx, owner)
 	if err != nil {
 		return domain.BarSet{}, err
 	}
 	set := domain.BarSet{
 		ID: r.ID, Market: domain.Market(r.Market), Code: r.Code, Provider: r.Provider, Adjusted: r.Adjusted == 1, CapturedAt: at,
 		Bars: make([]domain.Bar, len(rows)),
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT raw_id FROM bar_pairs WHERE adjusted_id=?", id).Scan(&set.RawID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return domain.BarSet{}, err
 	}
 	var p decimals
 	for i, b := range rows {

@@ -27,6 +27,7 @@ type BarStore interface {
 
 // ChartView is one stored bar set with its indicators.
 type ChartView struct {
+	RawBarSetID      string          `json:"rawBarSetId" doc:"Matching original daily series, empty on legacy captures"`
 	TotalBars        int             `json:"totalBars" doc:"Bar count before paging, at this interval"`
 	FirstDate        string          `json:"firstDate" doc:"First available date in this stored set"`
 	Depth            int             `json:"depth" doc:"Number of 1000-day windows in the underlying set, including a partial last window"`
@@ -144,6 +145,29 @@ func (c *Charts) Capture(ctx context.Context, m domain.Market, code string, o Ch
 			return nil, err
 		}
 		set.ID, set.Market, set.Code, set.CapturedAt = c.newID(), k.Market, k.Code, at
+		reader, canRead := c.reader.(interface {
+			RawBars(context.Context, domain.Market, string, int) (domain.BarSet, error)
+		})
+		writer, canWrite := c.store.(interface {
+			AddChartPair(context.Context, domain.BarSet, domain.BarSet) error
+		})
+		if canRead && canWrite {
+			raw, err := reader.RawBars(ctx, k.Market, k.Code, depth)
+			if err != nil {
+				return nil, err
+			}
+			if !set.Adjusted || raw.Adjusted || raw.Provider != set.Provider || len(raw.Bars) != len(set.Bars) {
+				return nil, marketdata.ErrUpstream
+			}
+			for i, b := range raw.Bars {
+				if b.Date != set.Bars[i].Date {
+					return nil, marketdata.ErrUpstream
+				}
+			}
+			raw.ID, raw.Market, raw.Code, raw.CapturedAt = c.newID(), k.Market, k.Code, at
+			set.RawID = raw.ID
+			return set, writer.AddChartPair(ctx, set, raw)
+		}
 		return set, c.store.AddBarSet(ctx, set)
 	})
 	select {
@@ -223,7 +247,7 @@ func (c *Charts) view(s domain.BarSet, o ChartOptions, requests []indicator.Requ
 	depth := max(1, (len(s.Bars)+marketdata.ChartWindow-1)/marketdata.ChartWindow)
 	v := ChartView{
 		Depth: depth, CanExtend: depth < marketdata.MaxChartDepth && len(s.Bars) == depth*marketdata.ChartWindow,
-		BarSetID: s.ID, Market: s.Market, Code: s.Code, Currency: s.Market.Currency(),
+		RawBarSetID: s.RawID, BarSetID: s.ID, Market: s.Market, Code: s.Code, Currency: s.Market.Currency(),
 		Source: c.source, Provider: s.Provider, Adjusted: s.Adjusted, AsOf: s.CapturedAt,
 		IndicatorVersion: indicator.Version, Interval: interval.OrDay(),
 		Bars: make([]ChartBar, len(bars)), SMA: make([]SMALine, len(smaWindows)),
