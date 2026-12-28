@@ -23,6 +23,7 @@ import (
 // Deps are what the handlers call. The OpenAPI exporter passes a zero value:
 // it only needs the operations registered, never run.
 type Deps struct {
+	Journal       *app.Journal
 	Intraday      *app.Intraday
 	Version       string
 	Source        string
@@ -68,6 +69,7 @@ func NewAPI(r chi.Router, d Deps) huma.API {
 	api := humachi.New(r, cfg)
 	register(api, d)
 	registerPortfolio(api, d)
+	registerNotes(api, d)
 	registerCharts(api, d)
 	registerMinutes(api, d)
 	registerLines(api, d)
@@ -155,6 +157,13 @@ func register(api huma.API, d Deps) {
 		out := &DailyCaptureOutput{}
 		if d.DailyCapture != nil {
 			out.Body = d.DailyCapture()
+		}
+		if d.Journal != nil {
+			runs, err := d.Journal.Store.RecentRuns(ctx)
+			if err != nil {
+				return nil, problem(ctx, err)
+			}
+			out.Body.WithHistory(runs, time.Now())
 		}
 		return out, nil
 	})

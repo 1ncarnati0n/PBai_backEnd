@@ -38,6 +38,10 @@ func (p *Provider) Minutes(ctx context.Context, m domain.Market, code string) ([
 
 // The broker's trade stream is lossy. Never reconstruct volume by summing its frames.
 func (p *Provider) Trades(ctx context.Context, m domain.Market, code string, send func(domain.Trade) error) error {
+	return p.TradesBatch(ctx, m, []string{code}, func(_ string, t domain.Trade) error { return send(t) })
+}
+
+func (p *Provider) TradesBatch(ctx context.Context, m domain.Market, codes []string, send func(string, domain.Trade) error) error {
 	token, err := p.accessToken(ctx)
 	if err != nil {
 		return err
@@ -53,7 +57,7 @@ func (p *Provider) Trades(ctx context.Context, m domain.Market, code string, sen
 	}
 	defer conn.CloseNow()
 	channel := "trade:" + strings.ToLower(string(m))
-	if err := wsjson.Write(dial, conn, []any{map[string]string{"id": "chart"}, map[string]any{"type": channel, "codes": []string{code}}}); err != nil {
+	if err := wsjson.Write(dial, conn, []any{map[string]string{"id": "chart"}, map[string]any{"type": channel, "codes": codes}}); err != nil {
 		return err
 	}
 	stream, stop := context.WithCancel(ctx)
@@ -83,6 +87,11 @@ func (p *Provider) Trades(ctx context.Context, m domain.Market, code string, sen
 		if err != nil {
 			return err
 		}
+		var frame struct{ Topic string }
+		if json.Unmarshal(raw, &frame) != nil {
+			return marketdata.ErrUpstream
+		}
+		code := strings.TrimPrefix(frame.Topic, channel+":")
 		tr, err := parseTrade(raw, channel+":"+code, m.Currency())
 		if err != nil {
 			if err == marketdata.ErrCredentials {
@@ -91,7 +100,10 @@ func (p *Provider) Trades(ctx context.Context, m domain.Market, code string, sen
 			return err
 		}
 		if tr != nil {
-			if err = send(*tr); err != nil {
+			if !slices.Contains(codes, code) {
+				return marketdata.ErrUpstream
+			}
+			if err = send(code, *tr); err != nil {
 				return err
 			}
 		}

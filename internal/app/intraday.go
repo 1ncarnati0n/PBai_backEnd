@@ -13,10 +13,11 @@ import (
 )
 
 type Intraday struct {
-	Feed   marketdata.Feed
-	KIS    marketdata.MinuteReader
-	Source string
-	reads  singleflight.Group
+	streams tradeStreams
+	Feed    marketdata.Feed
+	KIS     marketdata.MinuteReader
+	Source  string
+	reads   singleflight.Group
 }
 
 type MinuteView struct {
@@ -68,21 +69,4 @@ func (s *Intraday) Minutes(ctx context.Context, m domain.Market, code string) (M
 		}
 		return r.Val.(MinuteView), nil
 	}
-}
-
-func (s *Intraday) Trades(ctx context.Context, m domain.Market, code string, send func(domain.Trade) error) error {
-	if !validSymbol(m, code) {
-		return ErrInvalid
-	}
-	if s == nil || s.Feed == nil {
-		return ErrUnavailable
-	}
-	var last time.Time
-	return s.Feed.Trades(ctx, m, code, func(t domain.Trade) error {
-		if t.At.Before(last) || !t.Price.IsPositive() {
-			return nil
-		}
-		last = t.At
-		return send(t)
-	})
 }
