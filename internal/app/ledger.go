@@ -60,10 +60,11 @@ type LedgerEntry struct {
 }
 
 type record struct {
-	rows      []domain.Transaction
-	truncated bool
-	fees      []domain.Commission
-	at        time.Time
+	snapshotID string
+	rows       []domain.Transaction
+	truncated  bool
+	fees       []domain.Commission
+	at         time.Time
 }
 
 // Ledger reads the account's transactions from the provider. It stores nothing.
@@ -92,11 +93,11 @@ func (s *Ledger) read(ctx context.Context, accountID string) (PortfolioView, rec
 	if s.provider == nil {
 		return PortfolioView{}, record{}, ErrUnavailable
 	}
-	r, err := s.record(ctx, acc)
+	snap, err := s.portfolio.Latest(ctx, accountID)
 	if err != nil {
 		return PortfolioView{}, record{}, err
 	}
-	snap, err := s.portfolio.Latest(ctx, accountID)
+	r, err := s.record(ctx, acc, snap.SnapshotID)
 	return snap, r, err
 }
 
@@ -150,6 +151,9 @@ func gain(snap PortfolioView, r record) Gain {
 	g := Gain{AsOf: &snap.AsOf}
 	l := analytics.ComputeLedger(r.rows, snap.AsOf)
 	withheld := snap.Quality.CashNotices()
+	if missingBooking(r.rows, time.Time{}, snap.AsOf) {
+		withheld = append(withheld, "기장 시각이 없는 거래가 있어 평가 시점의 손익을 확인할 수 없습니다")
+	}
 	if r.truncated {
 		withheld = append(withheld, "오래된 내역이 빠져 넣은 돈을 모릅니다")
 	}
@@ -164,6 +168,9 @@ func gain(snap PortfolioView, r record) Gain {
 		return g
 	}
 	estimated := snap.Quality.FxNotices()
+	if n := analytics.Pending(r.rows).Count; n > 0 {
+		estimated = append(estimated, fmt.Sprintf("조회 시점에 미결제 매매 %d건이 있습니다. 결제 후 다시 확인하세요", n))
+	}
 	if l.UnpricedMoves > 0 {
 		estimated = append(estimated, fmt.Sprintf("다른 곳에서 들어오거나 나간 주식 %d건은 값을 몰라 넣은 돈에 세지 않았습니다", l.UnpricedMoves))
 	}
@@ -179,15 +186,15 @@ func gain(snap PortfolioView, r record) Gain {
 	return g
 }
 
-func (s *Ledger) record(ctx context.Context, acc domain.Account) (record, error) {
+func (s *Ledger) record(ctx context.Context, acc domain.Account, snapshotID string) (record, error) {
 	s.mu.Lock()
 	r, ok := s.last[acc.ID]
 	s.mu.Unlock()
-	if ok && s.now().Sub(r.at) < ledgerAge {
+	if ok && r.snapshotID == snapshotID && s.now().Sub(r.at) < ledgerAge {
 		return r, nil
 	}
 	shared := context.WithoutCancel(ctx)
-	done := s.reads.DoChan(acc.ID, func() (any, error) {
+	done := s.reads.DoChan(acc.ID+"/"+snapshotID, func() (any, error) {
 		ctx, cancel := context.WithTimeout(shared, ledgerTimeout)
 		defer cancel()
 		at := s.now().UTC()
@@ -200,7 +207,7 @@ func (s *Ledger) record(ctx context.Context, acc domain.Account) (record, error)
 			slog.WarnContext(ctx, "no commission rates", "err", err)
 			fees = nil
 		}
-		r := record{rows, truncated, append([]domain.Commission{}, fees...), at}
+		r := record{snapshotID: snapshotID, rows: rows, truncated: truncated, fees: append([]domain.Commission{}, fees...), at: at}
 		s.mu.Lock()
 		s.last[acc.ID] = r
 		s.mu.Unlock()

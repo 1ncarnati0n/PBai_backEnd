@@ -32,7 +32,7 @@ func Flows(rows []domain.Transaction, asOf time.Time, zone *time.Location) []Flo
 		}
 		v := signed(t, *t.Net)
 		if t.Currency == domain.USD {
-			if t.Rate == nil {
+			if t.Rate == nil || !t.Rate.IsPositive() {
 				continue
 			}
 			v = v.Mul(*t.Rate)
@@ -43,7 +43,7 @@ func Flows(rows []domain.Transaction, asOf time.Time, zone *time.Location) []Flo
 		at := t.At
 		if at == nil {
 			day, err := time.ParseInLocation(time.DateOnly, t.Date, zone)
-			if err != nil {
+			if err != nil || day.After(asOf) {
 				continue
 			}
 			at = &day
@@ -143,13 +143,18 @@ func Replay(flows []Flow, closes []Close, end string) (decimal.Decimal, bool) {
 }
 
 // RestSplit takes apart what a change left over after price and currency.
-// netPaidIn + dividends + interest - costs + rest is exactly that amount.
+// Attribute can split rest further, preserving the sum.
 type RestSplit struct {
-	NetPaidInKRW decimal.Decimal `json:"netPaidInKrw" doc:"Deposits less withdrawals"`
-	DividendsKRW decimal.Decimal `json:"dividendsKrw" doc:"After tax"`
-	InterestKRW  decimal.Decimal `json:"interestKrw" doc:"After tax"`
-	CostsKRW     decimal.Decimal `json:"costsKrw" doc:"Commissions, fees and taxes on trades"`
-	RestKRW      decimal.Decimal `json:"restKrw" doc:"Not explained by the record: price moves after a buy or before a sale, trades not settled yet, currency exchange"`
+	NetPaidInKRW  decimal.Decimal `json:"netPaidInKrw" doc:"Deposits less withdrawals"`
+	DividendsKRW  decimal.Decimal `json:"dividendsKrw" doc:"After tax"`
+	InterestKRW   decimal.Decimal `json:"interestKrw" doc:"After tax"`
+	CostsKRW      decimal.Decimal `json:"costsKrw" doc:"Commissions, fees and taxes on trades"`
+	TradePriceKRW decimal.Decimal `json:"tradePriceKrw" doc:"Price effect of matched trades at the closing FX rate"`
+	TradeFxKRW    decimal.Decimal `json:"tradeFxKrw" doc:"FX change on gross trade flows since settlement"`
+	CashFxKRW     decimal.Decimal `json:"cashFxKrw" doc:"FX change on dollar cash flows since settlement"`
+	ExchangeKRW   decimal.Decimal `json:"exchangeKrw" doc:"Difference between the two legs of currency exchanges at booked rates"`
+	Unmatched     int             `json:"unmatched" doc:"Securities whose quantities do not reconcile"`
+	RestKRW       decimal.Decimal `json:"restKrw" doc:"Unexplained amount, including rounding and incomplete records"`
 }
 
 // SplitRest uses the rows booked after from and up to to. The second result

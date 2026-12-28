@@ -27,3 +27,9 @@ type TargetsRevision struct {
 	SavedAt   time.Time
 	Targets   Targets
 }
+
+// TradingCosts are explicit scenario inputs, not statutory rates or a tax filing.
+type TradingCosts struct {
+	FeePct     decimal.Decimal `json:"feePct" pattern:"^[0-9]{1,2}([.][0-9]{1,4})?$" doc:"Percent of turnover, both directions"`
+	SellTaxPct decimal.Decimal `json:"sellTaxPct" pattern:"^[0-9]{1,2}([.][0-9]{1,4})?$" doc:"Percent of gross sale proceeds, excluding capital gains tax"`
+}

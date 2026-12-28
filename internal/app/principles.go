@@ -293,7 +293,9 @@ func (s *Principles) brokerage(ctx context.Context) (brokerage, error) {
 		b.estimated = append(b.estimated, v.Quality.FxNotices()...)
 		b.total = b.total.Add(v.TotalKRW)
 		for _, h := range v.Holdings {
-			b.risky = b.risky.Add(h.EvaluationKRW)
+			if !h.Defensive {
+				b.risky = b.risky.Add(h.EvaluationKRW)
+			}
 		}
 	}
 	return b, nil

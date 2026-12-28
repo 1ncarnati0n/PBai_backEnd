@@ -94,7 +94,7 @@ func (s *Targets) Save(ctx context.Context, accountID string, base int64, t doma
 	if v.Cap.Over && !confirmed {
 		return TargetsView{}, fmt.Errorf("%w: 이 목표대로면 위험자산이 금융자산의 %s%%로, 투자 원칙의 상한 %s%%를 넘습니다", ErrNeedsConfirmation, v.Cap.TargetRiskyPct, v.Cap.CapPct)
 	}
-	if next := invested(t); latest.Version > 0 && next.GreaterThan(invested(latest.Targets)) {
+	if next := riskyTarget(t, p.Underlyings); latest.Version > 0 && next.GreaterThan(riskyTarget(latest.Targets, p.Underlyings)) {
 		if err := cool(ctx, s.store, s.now(), "targets:"+accountID, &next); err != nil {
 			return TargetsView{}, err
 		}
@@ -182,9 +182,11 @@ func (s *Targets) view(ctx context.Context, p PortfolioView, rev domain.TargetsR
 		// Every other account stays as it is; this one moves to its targets.
 		risky := c.RiskyKRW
 		for _, h := range p.Holdings {
-			risky = risky.Sub(h.EvaluationKRW)
+			if !h.Defensive {
+				risky = risky.Sub(h.EvaluationKRW)
+			}
 		}
-		risky = risky.Add(p.TotalKRW.Mul(invested(rev.Targets)).Div(decimal.NewFromInt(100)))
+		risky = risky.Add(p.TotalKRW.Mul(riskyTarget(rev.Targets, p.Underlyings)).Div(decimal.NewFromInt(100)))
 		share := risky.Mul(decimal.NewFromInt(100)).Div(c.AssetsKRW)
 		shown := share.Round(2)
 		v.Cap.CapPct, v.Cap.TargetRiskyPct, v.Cap.Over = &c.CapPct, &shown, share.GreaterThan(c.CapPct)
@@ -192,11 +194,17 @@ func (s *Targets) view(ctx context.Context, p PortfolioView, rev domain.TargetsR
 	return v, nil
 }
 
-// invested is the share the targets put into anything but cash.
-func invested(t domain.Targets) decimal.Decimal {
+// Unknown or mixed groups count in full until their contents can be checked.
+func riskyTarget(t domain.Targets, u analytics.Underlyings) decimal.Decimal {
+	exempt := map[string]bool{domain.TargetCash: true}
+	for _, g := range u.Groups {
+		if g.Defensive {
+			exempt[g.ID] = true
+		}
+	}
 	pct := decimal.NewFromInt(100)
 	for _, l := range t.Lines {
-		if l.ID == domain.TargetCash {
+		if exempt[l.ID] {
 			pct = pct.Sub(l.Pct)
 		}
 	}
@@ -265,4 +273,55 @@ func (s *Targets) joined(ctx context.Context, p PortfolioView) (func(string) str
 		}
 		return id
 	}, nil
+}
+
+// RebalanceView pins the simulation to one account snapshot and target revision.
+type RebalanceView struct {
+	SnapshotID  string                   `json:"snapshotId"`
+	Version     int64                    `json:"version"`
+	AsOf        time.Time                `json:"asOf"`
+	Decision    Decision                 `json:"decision"`
+	CapDecision Decision                 `json:"capDecision"`
+	Costs       domain.TradingCosts      `json:"costs"`
+	Plan        *analytics.RebalancePlan `json:"plan,omitempty"`
+}
+
+func (s *Targets) Preview(ctx context.Context, accountID, snapshotID string, version int64, costs domain.TradingCosts) (RebalanceView, error) {
+	if costs.FeePct.IsNegative() || costs.SellTaxPct.IsNegative() || costs.FeePct.Add(costs.SellTaxPct).GreaterThanOrEqual(decimal.NewFromInt(100)) {
+		return RebalanceView{}, fmt.Errorf("%w: 수수료와 매도세율은 음수가 아니고 합이 100%% 미만이어야 합니다", ErrInvalid)
+	}
+	p, rev, err := s.read(ctx, accountID)
+	if err != nil {
+		return RebalanceView{}, err
+	}
+	if rev.Version != version || p.SnapshotID != snapshotID {
+		return RebalanceView{}, ErrConflict
+	}
+	v := RebalanceView{SnapshotID: p.SnapshotID, Version: rev.Version, AsOf: p.AsOf, Decision: p.Gates.CashPlans, Costs: costs, CapDecision: Decision{State: Withheld, Reason: "미리보기 보류"}}
+	if rev.Version == 0 {
+		v.Decision = noTargets
+	}
+	if v.Decision.State == Withheld {
+		return v, nil
+	}
+	if !p.TotalKRW.IsPositive() || p.TotalCashKRW == nil || p.TotalCashKRW.IsNegative() {
+		v.Decision = Decision{State: Withheld, Reason: "평가액 또는 현금을 확인하세요"}
+		return v, nil
+	}
+	if err := s.check(ctx, p, rev.Targets); err != nil {
+		return v, err
+	}
+	rules, err := s.principles.Get(ctx)
+	if err != nil {
+		return v, err
+	}
+	v.CapDecision = rules.Assessment.Decision
+	cap := rules.Assessment.RiskCap
+	if rules.Version == 0 {
+		cap = nil
+		v.CapDecision = Decision{State: Withheld, Reason: "투자 원칙을 아직 정하지 않아 상한을 적용하지 못했습니다"}
+	}
+	plan := analytics.SimulateRebalance(p.Analytics, p.Underlyings, rev.Targets, costs, cap, rules.Principles)
+	v.Plan = &plan
+	return v, nil
 }

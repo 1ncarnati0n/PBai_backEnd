@@ -17,7 +17,7 @@ type RiskCap struct {
 	CapPct       decimal.Decimal  `json:"capPct" doc:"The smaller of the two, never above 100; rounded down"`
 	CapKRW       decimal.Decimal  `json:"capKrw"`
 	CrashLossKRW decimal.Decimal  `json:"crashLossKrw" doc:"Loss if assets at the cap fall by crashPct"`
-	RiskyKRW     decimal.Decimal  `json:"riskyKrw" doc:"Risky assets now; every listed holding counts, bond funds included"`
+	RiskyKRW     decimal.Decimal  `json:"riskyKrw" doc:"Risky assets now; excluding qualifying short Treasury funds"`
 	RiskyPct     decimal.Decimal  `json:"riskyPct"`
 	Over         bool             `json:"over" doc:"riskyPct is above capPct"`
 }

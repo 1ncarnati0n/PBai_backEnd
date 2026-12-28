@@ -38,12 +38,17 @@ type Ledger struct {
 	HiddenAssets bool
 }
 
+var settlementZone = time.FixedZone("KST", 9*3600)
+
 // ComputeLedger adds up the settled rows booked up to asOf.
 func ComputeLedger(rows []domain.Transaction, asOf time.Time) Ledger {
 	var l Ledger
 	years := map[string]*LedgerSum{}
 	open := map[string]decimal.Decimal{} // bonds and options by identifier
 	for _, t := range rows {
+		if t.At != nil && t.At.After(asOf) || t.At == nil && t.Date > asOf.In(settlementZone).Format(time.DateOnly) {
+			continue
+		}
 		if t.AssetClass != "" && t.AssetClass != "STOCK" && t.Quantity != nil {
 			id := t.ISIN + "/" + t.Code
 			switch q := signed(t, *t.Quantity); t.Type {
@@ -53,7 +58,7 @@ func ComputeLedger(rows []domain.Transaction, asOf time.Time) Ledger {
 				open[id] = open[id].Sub(q)
 			}
 		}
-		if !t.Settled || t.At != nil && t.At.After(asOf) {
+		if !t.Settled {
 			continue
 		}
 		switch t.Type {

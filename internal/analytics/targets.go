@@ -21,6 +21,7 @@ const (
 
 // DriftLine is one target, or something held without one (target 0).
 type DriftLine struct {
+	Defensive  bool             `json:"defensive"`
 	ID         string           `json:"id"`
 	Label      string           `json:"label" doc:"Empty for cash"`
 	Targeted   bool             `json:"targeted" doc:"False for what is held but not in the targets"`
@@ -45,6 +46,7 @@ func ComputeDrift(t domain.Targets, u Underlyings, cash, total decimal.Decimal) 
 				l.Label = u.Choices[i].Label
 			}
 			if i := slices.IndexFunc(u.Groups, func(g UnderlyingGroup) bool { return g.ID == id }); i >= 0 {
+				l.Defensive = u.Groups[i].Defensive
 				l.Label, l.ValueKRW, l.GrossPct = u.Groups[i].Label, u.Groups[i].ValueKRW, u.Groups[i].GrossPct
 			} else {
 				l.GrossPct = &decimal.Zero
@@ -120,12 +122,12 @@ func SplitContribution(lines []DriftLine, total, amount decimal.Decimal, fromCas
 	}
 	var risky decimal.Decimal
 	for i, l := range lines {
-		if l.ID != domain.TargetCash {
+		if l.ID != domain.TargetCash && !l.Defensive {
 			risky = risky.Add(amount.Mul(short[i]).Div(all))
 		}
 	}
 	scale := func(v decimal.Decimal) decimal.Decimal { return v.Floor() }
-	if room != nil && risky.GreaterThan(*room) {
+	if room != nil && risky.IsPositive() && risky.GreaterThan(*room) {
 		allowed := decimal.Max(decimal.Zero, *room)
 		c.HeldBackKRW = risky.Sub(allowed).Floor()
 		scale = func(v decimal.Decimal) decimal.Decimal { return v.Mul(allowed).Div(risky).Floor() }
@@ -134,7 +136,11 @@ func SplitContribution(lines []DriftLine, total, amount decimal.Decimal, fromCas
 		if l.ID == domain.TargetCash {
 			continue
 		}
-		buy := scale(amount.Mul(short[i]).Div(all))
+		share := amount.Mul(short[i]).Div(all)
+		buy := share.Floor()
+		if !l.Defensive {
+			buy = scale(share)
+		}
 		if !buy.IsPositive() {
 			continue
 		}

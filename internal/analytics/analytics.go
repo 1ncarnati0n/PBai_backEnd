@@ -15,7 +15,7 @@ import (
 )
 
 // Version identifies the formulas below. Raise it when a change alters any result.
-const Version = "1"
+const Version = "2"
 
 // fallbackFx replaces a non-positive rate; the result is marked estimated.
 var fallbackFx = decimal.NewFromInt(1400)
@@ -59,7 +59,7 @@ type TrackMetric struct {
 }
 
 type AssetClassMetric struct {
-	AssetClass         domain.AssetClass `json:"assetClass" enum:"kr_equity,kr_listed_global_etf,krw_cash,us_equity,us_etf,usd_cash"`
+	AssetClass         domain.AssetClass `json:"assetClass" enum:"kr_equity,kr_listed_global_etf,kr_bond_etf,krw_cash,us_equity,us_etf,us_bond_etf,usd_cash"`
 	ValueKRW           *decimal.Decimal  `json:"valueKrw" nullable:"true" doc:"Null for a cash class whose balance is missing"`
 	TrackWeightPct     *decimal.Decimal  `json:"trackWeightPct" nullable:"true"`
 	PortfolioWeightPct *decimal.Decimal  `json:"portfolioWeightPct" nullable:"true"`
@@ -119,6 +119,7 @@ type HoldingMetric struct {
 	Name     string          `json:"name"`
 	Currency domain.Currency `json:"currency" enum:"KRW,USD"`
 	domain.Classification
+	Defensive              bool             `json:"defensive" doc:"Excluded from risky allocation only. Still invested and exposed to FX."`
 	Quantity               decimal.Decimal  `json:"quantity"`
 	AvgPrice               decimal.Decimal  `json:"avgPrice"`
 	LastPrice              decimal.Decimal  `json:"lastPrice"`
@@ -165,7 +166,13 @@ func Compute(s domain.Snapshot, o classify.Overrides) Analytics {
 		switch c.AssetClass {
 		case domain.KREquity:
 			krUnder = krUnder.Add(eval)
-		case domain.KRListedGlobalETF, domain.USEquity, domain.USETF:
+		case domain.KRBondETF:
+			if c.FxExposure == domain.KRWPure {
+				krUnder = krUnder.Add(eval)
+			} else {
+				globalUnder = globalUnder.Add(eval)
+			}
+		case domain.KRListedGlobalETF, domain.USEquity, domain.USETF, domain.USBondETF:
 			globalUnder = globalUnder.Add(eval)
 		}
 		if c.FxExposure.USDExposed() {
@@ -218,13 +225,13 @@ func Compute(s domain.Snapshot, o classify.Overrides) Analytics {
 			Track: domain.KRWTrack, TotalKRW: aTotal, InvestedKRW: round2(aInv),
 			CashKRW: mapOpt(krwCash, round2), ProfitLossKRW: round2(aPL), ProfitLossRatePct: pct(aPL, aPurch),
 			PortfolioWeightPct: pct(aTotal, total),
-			AssetClasses:       []AssetClassMetric{classMetric(domain.KREquity, aTotal), classMetric(domain.KRListedGlobalETF, aTotal), classMetric(domain.KRWCash, aTotal)},
+			AssetClasses:       []AssetClassMetric{classMetric(domain.KREquity, aTotal), classMetric(domain.KRListedGlobalETF, aTotal), classMetric(domain.KRBondETF, aTotal), classMetric(domain.KRWCash, aTotal)},
 		},
 		TrackB: TrackMetric{
 			Track: domain.USDDirectTrack, TotalKRW: bTotal, TotalUSD: &bTotalUSD, InvestedKRW: round2(bInvUSD.Mul(fx)),
 			CashKRW: usdCashKRW, ProfitLossKRW: bPLKRW, ProfitLossUSD: ptr(round2(bPLUSD)), ProfitLossRatePct: pct(bPLUSD, bPurchUSD),
 			PortfolioWeightPct: pct(bTotal, total),
-			AssetClasses:       []AssetClassMetric{classMetric(domain.USEquity, bTotal), classMetric(domain.USETF, bTotal), classMetric(domain.USDCash, bTotal)},
+			AssetClasses:       []AssetClassMetric{classMetric(domain.USEquity, bTotal), classMetric(domain.USETF, bTotal), classMetric(domain.USBondETF, bTotal), classMetric(domain.USDCash, bTotal)},
 		},
 		Geography:        Geography{KRUnderlyingPct: pct(krUnder, total), GlobalUnderlyingPct: pct(globalUnder, total), CashPct: totalCashPct},
 		CurrencyExposure: CurrencyExposure{KRWEffectivePct: pct(krwEff, total), USDEffectivePct: pct(usdEff, total)},
@@ -254,7 +261,7 @@ func Compute(s domain.Snapshot, o classify.Overrides) Analytics {
 			trackTotal = bTotal
 		}
 		a.Holdings[i] = HoldingMetric{
-			Market: h.Market, Code: h.Code, Name: h.Name, Currency: h.Currency, Classification: classes[i],
+			Market: h.Market, Code: h.Code, Name: h.Name, Currency: h.Currency, Classification: classes[i], Defensive: classify.Defensive(h, classes[i]),
 			Quantity: h.Quantity, AvgPrice: round2(h.AvgPrice), LastPrice: round2(h.LastPrice),
 			EvaluationNative: round2(h.Evaluation), EvaluationKRW: evalKRW,
 			ProfitLossNative: round2(h.ProfitLoss), ProfitLossKRW: round2(toKRW(h.ProfitLoss, h.Currency, fx)),
