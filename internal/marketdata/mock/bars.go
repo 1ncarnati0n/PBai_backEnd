@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	barCount = 1000
+	barCount = marketdata.ChartWindow
 	// ShortCode is listed too recently for the longest moving average.
 	ShortCode = "379810"
 	shortBars = 90
@@ -26,6 +26,10 @@ const (
 // DailyBars invents a repeatable series for each mock listing: weekdays up to
 // today, walking back from its last price.
 func (p *Provider) DailyBars(ctx context.Context, m domain.Market, code string) (domain.BarSet, error) {
+	return p.HistoryBars(ctx, m, code, 1)
+}
+
+func (p *Provider) HistoryBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
 	all, err := p.listings(ctx)
 	if err != nil {
 		return domain.BarSet{}, err
@@ -38,7 +42,7 @@ func (p *Provider) DailyBars(ctx context.Context, m domain.Market, code string) 
 	if err != nil {
 		return domain.BarSet{}, err
 	}
-	places, n := int32(0), barCount
+	places, n := int32(0), barCount*depth
 	if m == domain.MarketUS {
 		places = 2
 	}
@@ -80,5 +84,12 @@ func (p *Provider) RecentBars(ctx context.Context, m domain.Market, code string)
 	if err == nil {
 		s.Bars = s.Bars[max(0, len(s.Bars)-marketdata.RecentCount):]
 	}
+	return s, err
+}
+
+// The mock series has no splits. The two captures intentionally have identical prices.
+func (p *Provider) RawBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
+	s, err := p.HistoryBars(ctx, m, code, depth)
+	s.Adjusted = false
 	return s, err
 }

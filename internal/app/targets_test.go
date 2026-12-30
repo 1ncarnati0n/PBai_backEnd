@@ -137,3 +137,36 @@ func TestTargetsFollowTheGate(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewUsesSavedSnapshotAndTargetVersion(t *testing.T) {
+	for _, failed := range []string{"cash", "fx", ""} {
+		m := mock.New()
+		m.FxFails = failed == "fx"
+		if failed == "cash" {
+			m.CashFails = map[domain.Currency]bool{domain.USD: true}
+		}
+		s, acc := newTargets(t, m)
+		snap := must(t)(s.portfolio.Latest(ctx, acc))
+		costs := domain.TradingCosts{}
+		if v, err := s.Preview(ctx, acc, snap.SnapshotID, 0, costs, RebalanceScenario{}); err != nil || v.Plan != nil {
+			t.Fatal(v)
+		}
+		if _, err := s.Save(ctx, acc, 0, targets("sp500", "60", "cash", "40"), false); err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.Preview(ctx, acc, snap.SnapshotID, 1, costs, RebalanceScenario{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]GateState{"cash": Withheld, "fx": Estimated, "": Allowed}[failed]
+		if v.Decision.State != want || (v.Plan == nil) != (want == Withheld) {
+			t.Fatal(failed, v)
+		}
+		if _, err := s.Preview(ctx, acc, "stale", 1, costs, RebalanceScenario{}); !errors.Is(err, ErrConflict) {
+			t.Error(err)
+		}
+		if _, err := s.Preview(ctx, acc, snap.SnapshotID, 0, costs, RebalanceScenario{}); !errors.Is(err, ErrConflict) {
+			t.Error(err)
+		}
+	}
+}

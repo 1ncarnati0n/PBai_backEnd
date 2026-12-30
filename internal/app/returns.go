@@ -16,13 +16,15 @@ import (
 
 // ReturnsView is what the money put in has earned since the first deposit.
 type ReturnsView struct {
-	AsOf         time.Time        `json:"asOf" doc:"The snapshot whose total was used"`
-	Since        string           `json:"since" doc:"Korean day of the first deposit; empty when withheld"`
-	Days         int              `json:"days"`
-	Decision     Decision         `json:"decision" doc:"withheld: every figure is absent"`
-	NetPaidInKRW *decimal.Decimal `json:"netPaidInKrw" nullable:"true"`
-	TotalKRW     *decimal.Decimal `json:"totalKrw" nullable:"true"`
-	GainKRW      *decimal.Decimal `json:"gainKrw" nullable:"true"`
+	AsOf         time.Time               `json:"asOf" doc:"The snapshot whose total was used"`
+	Since        string                  `json:"since" doc:"Korean day of the first deposit; empty when withheld"`
+	Days         int                     `json:"days"`
+	Decision     Decision                `json:"decision" doc:"withheld: every figure is absent"`
+	NetPaidInKRW *decimal.Decimal        `json:"netPaidInKrw" nullable:"true"`
+	TotalKRW     *decimal.Decimal        `json:"totalKrw" nullable:"true"`
+	GainKRW      *decimal.Decimal        `json:"gainKrw" nullable:"true"`
+	Pending      analytics.PendingTrades `json:"pending" doc:"Current unsettled trade cash flows, excluded from booked amounts"`
+	Breakdown    *analytics.RestSplit    `json:"breakdown,omitempty" doc:"All components except netPaidInKrw add to gainKrw, subtracting costs"`
 	// Return is after costs and taxes paid and with dividends, as they are all in the total.
 	Return    *analytics.MoneyReturn `json:"return,omitempty"`
 	Benchmark *Benchmark             `json:"benchmark,omitempty" doc:"Absent unless asked for"`
@@ -67,7 +69,7 @@ func (s *Returns) Since(ctx context.Context, accountID, benchmark string) (Retur
 		return ReturnsView{}, err
 	}
 	g := gain(snap, r)
-	v := ReturnsView{AsOf: snap.AsOf, Decision: g.Decision}
+	v := ReturnsView{AsOf: snap.AsOf, Decision: g.Decision, Pending: analytics.Pending(r.rows)}
 	withhold := func(reason string) (ReturnsView, error) {
 		v.Decision = Decision{State: Withheld, Reason: reason}
 		return v, nil
@@ -95,6 +97,10 @@ func (s *Returns) Since(ctx context.Context, accountID, benchmark string) (Retur
 	v.Since, v.Days = flows[0].Day.Format(time.DateOnly), int(end.Sub(flows[0].Day).Hours()/24)
 	paid := snap.TotalKRW.Sub(*g.GainKRW)
 	v.NetPaidInKRW, v.TotalKRW, v.GainKRW, v.Return = &paid, &snap.TotalKRW, g.GainKRW, &ret
+	split, _, _ := analytics.SplitRest(r.rows, time.Time{}, snap.AsOf, snap.TotalKRW)
+	split.Attribute(r.rows, time.Time{}, snap.AsOf, snap.FxUSDKRW, analytics.OpeningMarks(snap.Analytics))
+	v.Breakdown = &split
+	checkSplit(&v.Decision, split)
 	if benchmark == "" {
 		return v, nil
 	}
@@ -168,6 +174,9 @@ func (s *Returns) Rest(ctx context.Context, id, fromID string) (RestView, error)
 	}
 	split, unconverted, unknown := analytics.SplitRest(r.rows, c.From.CapturedAt, c.To.CapturedAt, c.Change.OtherKRW)
 	var missing []string
+	if missingBooking(r.rows, c.From.CapturedAt, c.To.CapturedAt) {
+		missing = append(missing, "기장 시각이 없는 거래가 있어 기간을 확인할 수 없습니다")
+	}
 	if unconverted > 0 {
 		missing = append(missing, fmt.Sprintf("이 기간에 환율이 없는 달러 거래가 %d건 있습니다", unconverted))
 	}
@@ -177,11 +186,32 @@ func (s *Returns) Rest(ctx context.Context, id, fromID string) (RestView, error)
 	if len(missing) > 0 {
 		return RestView{Decision: Decision{State: Withheld, Reason: strings.Join(missing, "\n")}}, nil
 	}
+	split.Attribute(r.rows, c.From.CapturedAt, c.To.CapturedAt, c.Change.ToFx, c.Change.Holdings)
 	v := RestView{Decision: Decision{State: Allowed}, Split: &split}
 	if unknown > 0 {
 		v.Decision = Decision{State: Estimated, Reason: fmt.Sprintf("종류나 값을 모르는 거래(주식 입고 · 출고 포함) %d건은 남은 금액에 들어 있습니다", unknown)}
 	}
+	checkSplit(&v.Decision, split)
 	return v, nil
+}
+
+func checkSplit(d *Decision, s analytics.RestSplit) {
+	if s.Unmatched > 0 || s.RestKRW.Abs().GreaterThanOrEqual(decimal.NewFromInt(1)) {
+		d.State = Estimated
+		d.Reason = strings.TrimSpace(d.Reason + "\n거래내역과 평가액이 모두 일치하지 않아 확인되지 않은 금액을 따로 표시했습니다.")
+	}
+}
+
+// A pending row has no booking time by design. A settled row missing
+// that time cannot be reliably assigned to the snapshot interval.
+func missingBooking(rows []domain.Transaction, from, to time.Time) bool {
+	start, end := from.In(korea).Format(time.DateOnly), to.In(korea).Format(time.DateOnly)
+	for _, r := range rows {
+		if r.Settled && r.At == nil && (r.Date == "" || r.Date >= start && r.Date <= end) {
+			return true
+		}
+	}
+	return false
 }
 
 // covers: a truncated record still reaches back to at or earlier.

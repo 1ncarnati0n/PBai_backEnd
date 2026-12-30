@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -22,13 +23,14 @@ var ErrHistory = marketdata.ErrHistory
 
 const (
 	// backtestEngine goes up when the same spec and data would give other numbers.
-	backtestEngine = 1
+	backtestEngine = 3
 	backtestList   = 100
 	// minBacktestMonths: under this, a yearly figure says little.
 	minBacktestMonths = 24
 )
 
 type BacktestStore interface {
+	LatestBarSet(context.Context, domain.Market, string) (domain.BarSet, error)
 	AddHistorySets(ctx context.Context, sets []domain.HistorySet) error
 	LatestHistorySet(ctx context.Context, key domain.HistoryKey) (domain.HistorySet, error)
 	AddBacktest(ctx context.Context, b domain.Backtest) error
@@ -67,7 +69,7 @@ type BacktestAssetView struct {
 type HistorySource struct {
 	SetID      string            `json:"setId"`
 	Key        domain.HistoryKey `json:"key"`
-	Provider   string            `json:"provider" enum:"public,mock"`
+	Provider   string            `json:"provider" enum:"public,mock,toss,kis"`
 	Source     string            `json:"source"`
 	CapturedAt time.Time         `json:"capturedAt"`
 	LastDate   string            `json:"lastDate"`
@@ -103,11 +105,19 @@ type BacktestView struct {
 }
 
 type BacktestRun struct {
+	Cash      *BacktestCash     `json:"cash,omitempty"`
+	StressPct *decimal.Decimal  `json:"stressPct,omitempty" doc:"After-tax CAGR with twice the trading and exchange fees"`
 	ID        string            `json:"id" enum:"strategy,left_alone,equal,us_stock"`
 	Label     string            `json:"label"`
 	BeforeTax BacktestFigures   `json:"beforeTax" doc:"After trading costs only"`
 	AfterTax  BacktestFigures   `json:"afterTax" doc:"With tax each year, and on selling everything at the end"`
 	Values    []decimal.Decimal `json:"values" doc:"Before tax, 100 at the start, one per date"`
+}
+
+type BacktestCash struct {
+	Paid   decimal.Decimal `json:"paid"`
+	End    decimal.Decimal `json:"end"`
+	Profit decimal.Decimal `json:"profit"`
 }
 
 type BacktestFigures struct {
@@ -274,7 +284,7 @@ func (b *Backtests) run(ctx context.Context, spec domain.BacktestSpec) (Backtest
 	if err != nil {
 		return BacktestView{}, nil, err
 	}
-	m, sources, err := b.ready(ctx)
+	m, sources, err := b.marketFor(ctx, spec)
 	if err != nil {
 		return BacktestView{}, nil, err
 	}
@@ -360,10 +370,69 @@ func summary(kept domain.Backtest, tries int) (BacktestSummary, stored, error) {
 	return s, r, nil
 }
 
+var koreanCode = regexp.MustCompile("^[0-9A-Z]{6}$")
+
 // normalise checks the spec and writes equal ones the same way.
 func normalise(s domain.BacktestSpec) (domain.BacktestSpec, error) {
 	bad := func(text string) (domain.BacktestSpec, error) { return s, fmt.Errorf("%w: %s", ErrInvalid, text) }
 	hundred, sum := decimal.NewFromInt(100), decimal.Zero
+	domestic := false
+	if s.Plan != nil {
+		p := *s.Plan
+		for _, f := range []struct {
+			v   *decimal.Decimal
+			max int64
+		}{{&p.MonthlyKRW, 1_000_000_000}, {&p.ExchangePct, 5}, {&p.ExpensePct, 5}, {&p.KoreaPct, 100}} {
+			if f.v.IsNegative() || f.v.GreaterThan(decimal.NewFromInt(f.max)) {
+				return bad("월 적립금은 0~10억 원, 환전 비용과 보수는 0~5%, 국내 비중은 0~100%입니다")
+			}
+			*f.v = canonical(*f.v)
+		}
+		domestic = p.KoreaPct.IsPositive()
+		if domestic && !koreanCode.MatchString(p.KoreaCode) {
+			return bad("국내 종목 코드 여섯 자리를 입력하세요")
+		}
+		if a := p.Assumptions; a != nil {
+			copy := *a
+			copy.Fees = map[domain.BacktestAsset]decimal.Decimal{}
+			for asset, v := range a.Fees {
+				if (!slices.Contains(domain.BacktestAssets, asset) && asset != domain.KRAsset) || v.IsNegative() || v.GreaterThan(decimal.NewFromInt(5)) {
+					return bad("자산별 추가 보수는 0~5%입니다")
+				}
+				if v.IsPositive() {
+					copy.Fees[asset] = canonical(v)
+				}
+			}
+			for _, v := range []*decimal.Decimal{&copy.KoreaYieldPct, &copy.KoreaIncomeTaxPct, &copy.KoreaSellTaxPct} {
+				if v.IsNegative() {
+					return bad("국내 배당과 세율은 음수일 수 없습니다")
+				}
+				*v = canonical(*v)
+			}
+			if a.KoreaYieldPct.GreaterThan(decimal.NewFromInt(30)) || a.KoreaIncomeTaxPct.GreaterThan(hundred) || a.KoreaSellTaxPct.GreaterThan(decimal.NewFromInt(5)) {
+				return bad("국내 배당률은 30%, 배당세율은 100%, 매도세율은 5%까지입니다")
+			}
+			domesticInputs := !a.KoreaYieldPct.IsZero() || !a.KoreaIncomeTaxPct.IsZero() || !a.KoreaSellTaxPct.IsZero() || copy.Fees[domain.KRAsset].IsPositive()
+			if domesticInputs && !domestic {
+				return bad("국내 종목 비중을 먼저 지정하세요")
+			}
+			p.Assumptions = &copy
+			if !domesticInputs && len(copy.Fees) == 0 {
+				p.Assumptions = nil
+			}
+		}
+		if !domestic {
+			p.KoreaCode = ""
+		}
+		sum = p.KoreaPct
+		s.Plan = &p
+		if !domestic && p.MonthlyKRW.IsZero() && p.ExchangePct.IsZero() && p.ExpensePct.IsZero() && p.Assumptions == nil {
+			s.Plan = nil
+		}
+		if s.Plan != nil && s.Currency != domain.KRW {
+			return bad("국내 종목과 적립·비용 설정은 원화 기준에서만 쓸 수 있습니다")
+		}
+	}
 	given := map[domain.BacktestAsset]decimal.Decimal{}
 	for _, w := range s.Weights {
 		if _, twice := given[w.Asset]; twice || backtestAssets[w.Asset].label == "" {
@@ -377,13 +446,16 @@ func normalise(s domain.BacktestSpec) (domain.BacktestSpec, error) {
 	if !sum.Equal(hundred) {
 		return bad(fmt.Sprintf("비중의 합이 100%%여야 합니다. 지금 %s%%입니다", sum))
 	}
-	s.Weights = nil
+	s.Weights = []domain.BacktestWeight{}
 	for _, a := range domain.BacktestAssets {
 		if w := given[a]; w.IsPositive() {
 			s.Weights = append(s.Weights, domain.BacktestWeight{Asset: a, Pct: canonical(w)})
 		}
 	}
-	if len(s.Weights) == 1 {
+	if len(s.Weights) == 0 {
+		s.Rebalance = "none"
+	}
+	if len(s.Weights) == 1 && !domestic {
 		s.Rebalance = "none" // nothing to restore
 		if s.Weights[0].Asset == domain.USBill {
 			s.TrendMonths = 0
@@ -426,11 +498,8 @@ func canonical(d decimal.Decimal) decimal.Decimal { return decimal.RequireFromSt
 
 func runBacktest(m analytics.Market, s domain.BacktestSpec) (stored, error) {
 	r := stored{Dates: []string{}}
-	weights := map[domain.BacktestAsset]float64{}
-	for _, w := range s.Weights {
-		weights[w.Asset] = w.Pct.InexactFloat64() / 100
-	}
-	strategy := analytics.Rules{Weights: weights, Rebalance: s.Rebalance, TrendMonths: s.TrendMonths}
+	strategy := rulesOf(s)
+	weights := strategy.Weights
 	krw := s.Currency == domain.KRW
 
 	start, ok := m.Earliest(strategy, krw)
@@ -464,12 +533,7 @@ func runBacktest(m analytics.Market, s domain.BacktestSpec) (stored, error) {
 		return r, fmt.Errorf("%w: 기간이 %d개월보다 짧아 한 해 수익률을 말하기 어렵습니다", ErrInvalid, minBacktestMonths)
 	}
 
-	fraction := func(d decimal.Decimal) float64 { return d.InexactFloat64() / 100 }
-	costs := analytics.Costs{Trade: fraction(s.CostPct), GainsTax: fraction(s.GainsTaxPct), IncomeTax: fraction(s.IncomeTaxPct), DividendYield: fraction(s.DividendYieldPct)}
-	if krw {
-		costs.Deduction = s.DeductionKRW.InexactFloat64() / s.StartKRW.InexactFloat64()
-	}
-
+	costs := costsFor(s)
 	rules := []struct {
 		id, label string
 		analytics.Rules
@@ -501,6 +565,17 @@ func runBacktest(m analytics.Market, s domain.BacktestSpec) (stored, error) {
 	for _, x := range rules {
 		before, after := m.Simulate(x.Rules, costs.Untaxed(), krw, start, end), m.Simulate(x.Rules, costs, krw, start, end)
 		run := BacktestRun{ID: x.id, Label: x.label, BeforeTax: figures(m.Describe(before, free)), AfterTax: figures(m.Describe(after, free))}
+		if krw {
+			amount := func(n float64) decimal.Decimal { return decimal.NewFromFloat(n).Mul(s.StartKRW).Round(0) }
+			cash := BacktestCash{Paid: amount(after.Contributed), End: amount(after.Balance)}
+			cash.Profit = cash.End.Sub(cash.Paid)
+			run.Cash = &cash
+		}
+		stress := costs
+		stress.Trade *= 2
+		stress.Exchange *= 2
+		cagr := figures(m.Describe(m.Simulate(x.Rules, stress, krw, start, end), free)).CAGRPct
+		run.StressPct = &cagr
 		_, values := m.Monthly(before)
 		for _, v := range values {
 			run.Values = append(run.Values, decimal.NewFromFloat(v*100).Round(2))
@@ -529,11 +604,27 @@ func figures(s analytics.BacktestStats) BacktestFigures {
 func backtestNotes(s domain.BacktestSpec, weights map[domain.BacktestAsset]float64) []string {
 	notes := []string{
 		"월말 종가로 판단하고 다음 거래일 종가에 사고팝니다.",
-		"처음에 한 번 넣은 돈입니다. 다달이 더 넣는 돈은 넣지 않았습니다.",
-		"지수의 수익률이라 ETF 보수, 호가 차이, 환전 비용은 빠져 있습니다. 실제는 이보다 낮습니다.",
+		"호가 차이는 제외했습니다. 비용 민감도는 거래 비용과 환전 비용을 두 배로 높여 계산합니다.",
+	}
+	if p := s.Plan; p != nil {
+		notes = append(notes, fmt.Sprintf("다음 달부터 매월 첫 거래일에 %s원을 당시 목표 비중으로 납입합니다. 수익률은 납입금을 제외한 시간가중 방식입니다.", p.MonthlyKRW),
+			fmt.Sprintf("원화와 달러 사이의 순환전액에 편도 %s%%, 전체 자산에 연 %s%% 보수를 적용합니다. 가격에 이미 반영된 보수는 중복 차감에 주의하세요.", p.ExchangePct, p.ExpensePct))
+		if a := p.Assumptions; a != nil {
+			if p.KoreaPct.IsPositive() {
+				notes = append(notes, fmt.Sprintf("국내 연 배당률 %s%%를 경과 일수에 따라 배분해 배당세 %s%% 차감 후 재투자합니다. 매도액에는 %s%%를 적용합니다. 실제 지급 내역이 아닌 가정이며 가격에 포함된 배당은 중복에 주의하세요.", a.KoreaYieldPct, a.KoreaIncomeTaxPct, a.KoreaSellTaxPct))
+			}
+			for _, asset := range append(slices.Clone(domain.BacktestAssets), domain.KRAsset) {
+				if fee := a.Fees[asset]; fee.IsPositive() {
+					notes = append(notes, fmt.Sprintf("%s 추가 연 보수 %s%%", assetLabel(asset), fee))
+				}
+			}
+		}
+		if p.KoreaPct.IsPositive() {
+			notes = append(notes, "국내 종목은 원화 수정주가를 쓰고 두 시장의 공통 거래일만 사용합니다. 장 마감 시각 차이와 국내 양도차익 과세는 반영하지 않습니다.")
+		}
 	}
 	if s.TrendMonths > 0 {
-		notes = append(notes, fmt.Sprintf("월말에 최근 %d개월 월말 평균보다 높지 않은 자산은 미국 단기국채로 바꿉니다. 평균은 달러 가격으로 봅니다.", s.TrendMonths))
+		notes = append(notes, fmt.Sprintf("월말에 최근 %d개월 월말 평균보다 높지 않은 자산은 미국 단기국채로 바꿉니다. 평균은 현지 통화 가격으로 봅니다.", s.TrendMonths))
 	}
 	if s.Currency == domain.KRW {
 		notes = append(notes, "환율은 그날 뉴욕 정오 값이고, 환헤지는 하지 않습니다.")
@@ -544,10 +635,73 @@ func backtestNotes(s domain.BacktestSpec, weights map[domain.BacktestAsset]float
 		notes = append(notes, "세금은 어림입니다. 양도세를 그해 말에 내고 손실은 다음 해로 넘기지 않으며, 지금의 세율과 공제액을 과거에도 적용했습니다.")
 	}
 	if s.IncomeTaxPct.IsPositive() && (weights[domain.USStock] > 0 || weights[domain.ExUSStock] > 0) {
-		notes = append(notes, fmt.Sprintf("주식 배당은 해마다 %s%%로 가정했습니다. 자료에 배당이 따로 없습니다.", s.DividendYieldPct))
+		notes = append(notes, fmt.Sprintf("해외 주식 배당은 해마다 %s%%로 가정했습니다. 자료에 배당이 따로 없습니다.", s.DividendYieldPct))
 	}
 	if weights[domain.USBond] > 0 {
 		notes = append(notes, "10년 국채 수익률은 금리만으로 어림했습니다.")
 	}
 	return notes
+}
+
+func (b *Backtests) marketFor(ctx context.Context, spec domain.BacktestSpec) (analytics.Market, []HistorySource, error) {
+	m, sources, err := b.ready(ctx)
+	if err != nil {
+		return analytics.Market{}, nil, err
+	}
+	if p := spec.Plan; p != nil && p.KoreaPct.IsPositive() {
+		set, e := b.store.LatestBarSet(ctx, domain.MarketKR, p.KoreaCode)
+		if errors.Is(e, ErrNotFound) {
+			return analytics.Market{}, nil, fmt.Errorf("%w: 먼저 %s 일봉 차트를 열어 국내 자료를 받아 주세요", ErrInvalid, p.KoreaCode)
+		}
+		if e != nil {
+			return analytics.Market{}, nil, e
+		}
+		if !set.Adjusted || slices.ContainsFunc(sources, func(x HistorySource) bool { return (x.Provider == "mock") != (set.Provider == "mock") }) {
+			return analytics.Market{}, nil, fmt.Errorf("%w: 같은 모드의 수정주가 자료가 필요합니다", ErrInvalid)
+		}
+		bars := set.Bars
+		unfinished, e := set.LastUnfinished()
+		if e != nil {
+			return analytics.Market{}, nil, e
+		}
+		if unfinished {
+			bars = bars[:len(bars)-1]
+		}
+		m = m.WithKorea(bars)
+		if len(m.Dates) < 2 {
+			return analytics.Market{}, nil, fmt.Errorf("%w: 국내외 공통 거래일이 부족합니다", ErrInvalid)
+		}
+		sources = append(sources, HistorySource{SetID: set.ID, Key: "kr_asset", Provider: set.Provider, Source: "국내 수정주가 " + set.Code, CapturedAt: set.CapturedAt, LastDate: bars[len(bars)-1].Date})
+	}
+	return m, sources, nil
+}
+
+func costsFor(s domain.BacktestSpec) analytics.Costs {
+	fraction := func(d decimal.Decimal) float64 { return d.InexactFloat64() / 100 }
+	costs := analytics.Costs{Trade: fraction(s.CostPct), GainsTax: fraction(s.GainsTaxPct), IncomeTax: fraction(s.IncomeTaxPct), DividendYield: fraction(s.DividendYieldPct)}
+	if s.Currency == domain.KRW {
+		if p := s.Plan; p != nil {
+			costs.Monthly = p.MonthlyKRW.InexactFloat64() / s.StartKRW.InexactFloat64()
+			costs.Exchange = fraction(p.ExchangePct)
+			costs.Expense = fraction(p.ExpensePct)
+			if a := p.Assumptions; a != nil {
+				costs.KoreaYield = fraction(a.KoreaYieldPct)
+				costs.KoreaIncomeTax = fraction(a.KoreaIncomeTaxPct)
+				costs.KoreaSellTax = fraction(a.KoreaSellTaxPct)
+				costs.Fees = map[domain.BacktestAsset]float64{}
+				for k, f := range a.Fees {
+					costs.Fees[k] = fraction(f)
+				}
+			}
+		}
+		costs.Deduction = s.DeductionKRW.InexactFloat64() / s.StartKRW.InexactFloat64()
+	}
+
+	return costs
+}
+func assetLabel(a domain.BacktestAsset) string {
+	if a == domain.KRAsset {
+		return "국내 종목"
+	}
+	return backtestAssets[a].label
 }

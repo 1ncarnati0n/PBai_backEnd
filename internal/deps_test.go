@@ -19,6 +19,7 @@ var allowed = map[string][]string{
 	"internal/indicator":            {},
 	"internal/analytics":            {"internal/domain", "internal/classify"},
 	"internal/marketdata":           {"internal/domain"},
+	"internal/marketdata/kis":       {"internal/domain", "internal/marketdata"},
 	"internal/marketdata/mock":      {"internal/domain", "internal/marketdata"},
 	"internal/marketdata/public":    {"internal/domain", "internal/marketdata"},
 	"internal/marketdata/toss":      {"internal/domain", "internal/marketdata"},

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/1ncarnati0n/PBai_backEnd/internal/config"
 	"github.com/1ncarnati0n/PBai_backEnd/internal/jobs"
 	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata"
+	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata/kis"
 	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata/mock"
 	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata/public"
 	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata/toss"
@@ -66,6 +68,7 @@ func run(log *slog.Logger) error {
 	}
 
 	var provider interface {
+		marketdata.Feed
 		marketdata.AccountReader
 		marketdata.BarReader
 		marketdata.Directory
@@ -77,6 +80,10 @@ func run(log *slog.Logger) error {
 		provider = mock.New()
 	case "live":
 		provider = toss.New(cfg.TossClientID, cfg.TossClientSecret)
+	}
+	intraday := &app.Intraday{Feed: provider, Source: cfg.Source}
+	if cfg.Source == "live" && cfg.KISMinutes {
+		intraday.KIS = kis.New(cfg.KISKey, cfg.KISSecret, filepath.Dir(cfg.DBPath()))
 	}
 	portfolio := app.NewPortfolio(provider, store)
 	if err := portfolio.RegisterAccounts(ctx); err != nil {
@@ -134,7 +141,13 @@ func run(log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		dailyStatus, daily.Done = daily.Status, watch.Captured
+		dailyStatus = daily.Status
+		daily.Done = func(ctx context.Context, run app.CaptureRun) {
+			if err := store.RecordRun(ctx, run); err != nil {
+				log.Error("save daily capture history", "err", err)
+			}
+			watch.Captured(ctx, run)
+		}
 		go daily.Run(ctx)
 	}
 
@@ -143,7 +156,7 @@ func run(log *slog.Logger) error {
 		Handler: httpapi.NewHandler(httpapi.Deps{
 			Version: version, Source: cfg.Source, SchemaVersion: schemaVersion,
 			Workspaces: workspace.NewService(db), Portfolio: portfolio,
-			Charts: app.NewCharts(provider, store, cfg.Source), Lines: app.NewLines(store), Securities: securities, Principles: principles, Targets: targets,
+			Journal: &app.Journal{Store: store}, Intraday: intraday, Charts: app.NewCharts(provider, store, cfg.Source), Lines: app.NewLines(store), Securities: securities, Principles: principles, Targets: targets,
 			Ledger: ledger, Returns: returns, Profiles: profiles, Learning: learning, Agent: helper, Research: research, DailyCapture: dailyStatus,
 			Risk: risk, Alerts: alerts, Backtests: backtests, Strategies: strategies, Recheck: watch.Recheck,
 		}, cfg.APIToken, cfg.AllowedOrigins),

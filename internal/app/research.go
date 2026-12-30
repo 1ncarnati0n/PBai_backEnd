@@ -39,6 +39,9 @@ type PaperIndex interface {
 }
 
 type ResearchStore interface {
+	Candidate(context.Context, string) (domain.Candidate, error)
+	Reviews(context.Context) ([]domain.CandidateReview, error)
+	AddReview(context.Context, domain.CandidateReview) error
 	AddPaper(ctx context.Context, p domain.StoredPaper) (bool, error)
 	Papers(ctx context.Context) ([]domain.StoredPaper, error)
 	AddPaperNote(ctx context.Context, n domain.PaperNote) error
@@ -51,15 +54,27 @@ type ResearchStore interface {
 	Strategies(ctx context.Context) ([]domain.Strategy, error)
 }
 
+// Counts concern the final returned candidates, including rejected ones.
+// Passing source checks says nothing about the strategy's expected return.
+type ModelEvaluation struct {
+	Model      string `json:"model"`
+	Invented   bool   `json:"invented"`
+	Total      int    `json:"total"`
+	Passed     int    `json:"passed"`
+	Registered int    `json:"registered"`
+	Reviewed   int    `json:"reviewed"`
+}
+
 type ResearchView struct {
-	Papers     []SourceView    `json:"papers" doc:"Unread first, then the latest; at most 100"`
-	Total      int             `json:"total"`
-	Unread     int             `json:"unread" doc:"With something to read, and not read by the agent yet"`
-	Reading    int             `json:"reading" doc:"How many the next search reads"`
-	LookedAt   *time.Time      `json:"lookedAt" nullable:"true" doc:"Last look for new papers"`
-	Notice     string          `json:"notice" doc:"What went wrong in it; empty otherwise"`
-	Candidates []CandidateView `json:"candidates" doc:"Latest first, screened-out ones too"`
-	LastNone   string          `json:"lastNone" doc:"Why the latest search proposed nothing, in the agent's words; empty when it did"`
+	Evaluations []ModelEvaluation `json:"evaluations"`
+	Papers      []SourceView      `json:"papers" doc:"Unread first, then the latest; at most 100"`
+	Total       int               `json:"total"`
+	Unread      int               `json:"unread" doc:"With something to read, and not read by the agent yet"`
+	Reading     int               `json:"reading" doc:"How many the next search reads"`
+	LookedAt    *time.Time        `json:"lookedAt" nullable:"true" doc:"Last look for new papers"`
+	Notice      string            `json:"notice" doc:"What went wrong in it; empty otherwise"`
+	Candidates  []CandidateView   `json:"candidates" doc:"Latest first, screened-out ones too"`
+	LastNone    string            `json:"lastNone" doc:"Why the latest search proposed nothing, in the agent's words; empty when it did"`
 }
 
 type SourceView struct {
@@ -69,9 +84,10 @@ type SourceView struct {
 }
 
 type CandidateView struct {
-	ID    string    `json:"id"`
-	RunID string    `json:"runId" doc:"Of the agent, to see what was sent"`
-	At    time.Time `json:"at"`
+	Reviews []domain.CandidateReview `json:"reviews"`
+	ID      string                   `json:"id"`
+	RunID   string                   `json:"runId" doc:"Of the agent, to see what was sent"`
+	At      time.Time                `json:"at"`
 	domain.CandidateBody
 	TriedBefore  bool   `json:"triedBefore" doc:"The same rules have been backtested"`
 	PreprintOnly bool   `json:"preprintOnly" doc:"No cited source has been reviewed"`
@@ -106,8 +122,27 @@ func NewResearch(s ResearchStore, x PaperIndex, b *Backtests, log *slog.Logger) 
 
 func (s *Research) id() string { return uuid.Must(uuid.NewV7()).String() }
 
+// Review is an append-only human decision. It is never part of an AI prompt.
+func (s *Research) Review(ctx context.Context, id, verdict, reason string) (ResearchView, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" || len([]rune(reason)) > 500 || (verdict != "study" && verdict != "hold" && verdict != "discard") {
+		return ResearchView{}, fmt.Errorf("%w: 판단과 근거를 500자 이내로 적어 주세요", ErrInvalid)
+	}
+	c, err := s.store.Candidate(ctx, id)
+	if err != nil {
+		return ResearchView{}, err
+	}
+	if verdict == "study" && len(c.Body.Problems) > 0 {
+		return ResearchView{}, fmt.Errorf("%w: 검증에서 걸러진 후보입니다", ErrInvalid)
+	}
+	if err = s.store.AddReview(ctx, domain.CandidateReview{CandidateID: id, At: s.now().UTC(), Verdict: verdict, Reason: reason}); err != nil {
+		return ResearchView{}, err
+	}
+	return s.Get(ctx)
+}
+
 func (s *Research) Get(ctx context.Context) (ResearchView, error) {
-	v := ResearchView{Papers: []SourceView{}, Candidates: []CandidateView{}}
+	v := ResearchView{Evaluations: []ModelEvaluation{}, Papers: []SourceView{}, Candidates: []CandidateView{}}
 	papers, err := s.papers(ctx)
 	if err != nil {
 		return v, err
@@ -142,8 +177,16 @@ func (s *Research) Get(ctx context.Context) (ResearchView, error) {
 	if err != nil {
 		return v, err
 	}
+	reviews, err := s.store.Reviews(ctx)
+	if err != nil {
+		return v, err
+	}
+	byID := map[string][]domain.CandidateReview{}
+	for _, r := range reviews {
+		byID[r.CandidateID] = append(byID[r.CandidateID], r)
+	}
 	for _, c := range found {
-		x := CandidateView{ID: c.ID, RunID: c.RunID, At: c.At, CandidateBody: c.Body, PreprintOnly: true}
+		x := CandidateView{Reviews: append([]domain.CandidateReview{}, byID[c.ID]...), ID: c.ID, RunID: c.RunID, At: c.At, CandidateBody: c.Body, PreprintOnly: true}
 		for _, y := range c.Body.Citations {
 			x.PreprintOnly = x.PreprintOnly && y.Kind == "preprint"
 		}
@@ -155,6 +198,24 @@ func (s *Research) Get(ctx context.Context) (ResearchView, error) {
 		if len(c.Body.Problems) == 0 {
 			if x.TriedBefore, _, err = s.backtests.tried(ctx, c.Body.Spec); err != nil {
 				return v, err
+			}
+		}
+		if x.Model != "" {
+			i := slices.IndexFunc(v.Evaluations, func(e ModelEvaluation) bool { return e.Model == x.Model && e.Invented == x.Invented })
+			if i < 0 {
+				i = len(v.Evaluations)
+				v.Evaluations = append(v.Evaluations, ModelEvaluation{Model: x.Model, Invented: x.Invented})
+			}
+			e := &v.Evaluations[i]
+			e.Total++
+			if len(x.Problems) == 0 {
+				e.Passed++
+			}
+			if x.StrategyID != "" {
+				e.Registered++
+			}
+			if len(x.Reviews) > 0 {
+				e.Reviewed++
 			}
 		}
 		v.Candidates = append(v.Candidates, x)
@@ -240,7 +301,9 @@ func (s *Research) Rules(ctx context.Context) ([]string, error) {
 		add(k.Card.Spec)
 	}
 	for _, t := range tests.Items {
-		add(t.Spec)
+		if t.Spec.Plan == nil {
+			add(t.Spec)
+		}
 	}
 	return out[:min(len(out), 40)], nil
 }
@@ -460,10 +523,16 @@ func (s *Research) Check(ctx context.Context, drafts []Draft) ([]domain.Candidat
 		if len(d.Citations) == 0 {
 			problem("인용한 자료가 없습니다")
 		}
+		if len(d.Citations) > 5 {
+			problem("한 후보의 인용은 다섯 개까지 확인합니다")
+		}
 		for _, x := range d.Citations[:min(len(d.Citations), 5)] {
 			y, wrong, err := s.cite(ctx, x, papers)
 			if err != nil {
 				return nil, err
+			}
+			if y.Found && slices.ContainsFunc(c.Citations, func(prev domain.Citation) bool { return prev.ID == y.ID && loose(prev.Quote) == loose(y.Quote) }) {
+				problem("같은 문장을 중복 인용했습니다")
 			}
 			c.Citations = append(c.Citations, y)
 			if wrong != "" {
@@ -490,7 +559,7 @@ func (s *Research) cite(ctx context.Context, x DraftCitation, papers []SourceVie
 	switch {
 	case ctx.Err() != nil:
 		return y, "", ctx.Err()
-	case errors.Is(err, domain.ErrNotFound) && known.ID == "":
+	case errors.Is(err, domain.ErrNotFound):
 		return y, "그런 자료가 없습니다", nil
 	case err != nil && known.ID == "":
 		s.log.Warn("could not look up a citation", "err", err)
@@ -509,7 +578,7 @@ func (s *Research) cite(ctx context.Context, x DraftCitation, papers []SourceVie
 	switch {
 	case len([]rune(quote)) < minQuote:
 		return y, "옮긴 문장이 없거나 너무 짧습니다", nil
-	case strings.Contains(loose(p.Abstract), quote) || strings.Contains(loose(known.Abstract), quote):
+	case strings.Contains(loose(p.Abstract), quote):
 	case strings.Contains(loose(known.Note), quote):
 		y.FromNote = true
 	default:

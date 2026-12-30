@@ -55,3 +55,20 @@ func (p *Provider) Securities(ctx context.Context) ([]domain.Security, error) {
 	}
 	return out, err
 }
+
+// AddLeverage uses the mock directory of ordinary shares and unlevered funds.
+func (p *Provider) AddLeverage(ctx context.Context, holdings []domain.Holding) {
+	listings, err := p.listings(ctx)
+	if err != nil {
+		return
+	}
+	for i, h := range holdings {
+		for _, l := range listings {
+			if l.Market == h.Market && l.Code == h.Code {
+				one := decimal.NewFromInt(1)
+				holdings[i].Leverage = &one
+				break
+			}
+		}
+	}
+}

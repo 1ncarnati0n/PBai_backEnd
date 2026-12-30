@@ -79,7 +79,7 @@ type putClassificationInput struct {
 	Market string `path:"market" enum:"KR,US"`
 	Code   string `path:"code" pattern:"^[A-Za-z0-9.-]{1,16}$" doc:"Code as listed; stored in upper case"`
 	Body   struct {
-		AssetClass domain.AssetClass `json:"assetClass" enum:"kr_equity,kr_listed_global_etf,us_equity,us_etf"`
+		AssetClass domain.AssetClass `json:"assetClass" enum:"kr_equity,kr_listed_global_etf,kr_bond_etf,us_equity,us_etf,us_bond_etf"`
 		FxExposure domain.FxExposure `json:"fxExposure" enum:"krw_pure,krw_hedged_global,krw_unhedged_global,usd_direct"`
 	}
 }

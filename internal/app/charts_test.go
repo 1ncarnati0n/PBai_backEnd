@@ -28,6 +28,10 @@ func (s *scripted) DailyBars(context.Context, domain.Market, string) (domain.Bar
 	return domain.BarSet{Provider: "mock", Adjusted: true, Bars: s.bars}, s.err
 }
 
+func (s *scripted) HistoryBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
+	return s.DailyBars(ctx, m, code)
+}
+
 func (s *scripted) RecentBars(ctx context.Context, m domain.Market, code string) (domain.BarSet, error) {
 	return s.DailyBars(ctx, m, code)
 }
@@ -162,5 +166,62 @@ func TestIndicatorsSkipTheUnfinishedBarAndReachAhead(t *testing.T) {
 		if _, err := c.Latest(ctx, domain.MarketKR, "005930", ChartOptions{Indicators: []string{bad}}); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", bad, err)
 		}
+	}
+}
+
+func TestHeikinAshiAfterGrouping(t *testing.T) {
+	n := decimal.NewFromInt
+	bars := []domain.Bar{
+		{Date: "2026-01-05", Open: n(10), High: n(18), Low: n(8), Close: n(12)},
+		{Date: "2026-01-06", Open: n(20), High: n(24), Low: n(20), Close: n(22)},
+		{Date: "2026-01-07", Open: n(8), High: n(10), Low: n(6), Close: n(8)},
+	}
+	c := NewCharts(&scripted{bars: bars}, newStore(t), "mock")
+	c.now = func() time.Time { return time.Date(2026, 1, 7, 1, 0, 0, 0, time.UTC) }
+	v := mustChart(t)(c.Capture(ctx, domain.MarketKR, "005930", ChartOptions{}))
+	want := [][4]string{{"11", "18", "8", "12"}, {"11.5", "24", "11.5", "21.5"}, {"16.5", "16.5", "6", "8"}}
+	for i, b := range v.Bars {
+		h := b.HeikinAshi
+		if got := [4]string{h.Open.String(), h.High.String(), h.Low.String(), h.Close.String()}; got != want[i] {
+			t.Fatalf("bar %d: %v, want %v", i, got, want[i])
+		}
+	}
+	if b := v.Bars[2]; b.Finished || !b.Change.Equal(n(-14)) || !b.High.Equal(n(10)) {
+		t.Fatal(b)
+	}
+	weekly := mustChart(t)(c.BarSet(ctx, v.BarSetID, ChartOptions{Interval: domain.Week}))
+	if b := weekly.Bars[0]; !b.HeikinAshi.Open.Equal(n(9)) || !b.HeikinAshi.Close.Equal(n(12)) {
+		t.Fatal(b)
+	}
+}
+
+func TestChartPagePreservesIndicators(t *testing.T) {
+	bars := flat(260, 100)
+	for i := range bars {
+		bars[i].Close = decimal.NewFromInt(int64(i + 101))
+		bars[i].High = bars[i].Close
+	}
+	c := NewCharts(&scripted{bars: bars}, newStore(t), "mock")
+	c.now = func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
+	options := ChartOptions{Indicators: []string{"sma:20", "ichimoku:9:26:52"}}
+	full := mustChart(t)(c.Capture(ctx, domain.MarketKR, "005930", options))
+	options.Limit, options.Skip = 30, 50
+	page := mustChart(t)(c.BarSet(ctx, full.BarSetID, options))
+	if page.TotalBars != 260 || len(page.FutureDates) != 0 || !reflect.DeepEqual(page.Bars, full.Bars[180:210]) ||
+		!reflect.DeepEqual(page.SMA[2].Values, full.SMA[2].Values[180:210]) {
+		t.Fatal("page lost its original bars or warm-up")
+	}
+	for i, study := range page.Indicators {
+		for j, line := range study.Lines {
+			if !reflect.DeepEqual(line.Values, full.Indicators[i].Lines[j].Values[180:210]) {
+				t.Fatal(study.Key, line.ID)
+			}
+		}
+	}
+	options.Interval = domain.Week
+	options.Limit, options.Skip = 3, 0
+	week := mustChart(t)(c.BarSet(ctx, full.BarSetID, options))
+	if len(week.Bars) != 3 || week.TotalBars >= 260 || week.Bars[2].Through != bars[259].Date {
+		t.Fatal("paging must follow aggregation")
 	}
 }

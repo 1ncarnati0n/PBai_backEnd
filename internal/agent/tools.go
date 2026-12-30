@@ -97,7 +97,7 @@ func (p *page) decided(d app.Decision) bool {
 }
 
 var classLabels = map[domain.AssetClass]string{
-	domain.KREquity: "국내 주식", domain.KRListedGlobalETF: "국내 상장 해외 ETF", domain.KRWCash: "원화 현금",
+	domain.KRBondETF: "국내 상장 채권 ETF", domain.USBondETF: "미국 상장 채권 ETF", domain.KREquity: "국내 주식", domain.KRListedGlobalETF: "국내 상장 해외 ETF", domain.KRWCash: "원화 현금",
 	domain.USEquity: "미국 주식", domain.USETF: "미국 ETF", domain.USDCash: "달러 현금",
 }
 

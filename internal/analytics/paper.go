@@ -38,10 +38,15 @@ func NewPaper(r Rules, dates []string, levels map[domain.BacktestAsset][]float64
 
 // Values are 1 at the start and one a day since, after trading costs.
 func (p Paper) Values(cost float64) []float64 {
+	return p.ValuesWithCosts(Costs{Trade: cost})
+}
+
+func (p Paper) ValuesWithCosts(costs Costs) []float64 {
 	if p.start == len(p.market.Dates)-1 {
 		return []float64{1}
 	}
-	return p.market.Simulate(p.rules, Costs{Trade: cost}, false, p.start, len(p.market.Dates)-1).Values
+	costs.openPosition = true
+	return p.market.Simulate(p.rules, costs, false, p.start, len(p.market.Dates)-1).Values
 }
 
 // PaperDecision is what a month's last close called for.

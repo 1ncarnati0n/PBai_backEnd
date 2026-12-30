@@ -20,6 +20,12 @@ func TestClassify(t *testing.T) {
 		fx    domain.FxExposure
 	}{
 		{kr("005930", "삼성전자"), domain.KREquity, domain.KRWPure},
+		{kr("01", "KODEX 국고채3년"), domain.KRBondETF, domain.KRWPure},
+		{kr("02", "TIGER 미국채10년(합성 H)"), domain.KRBondETF, domain.KRWHedgedGlobal},
+		{kr("03", "ACE 미국채10년 환헤지 미실시"), domain.KRBondETF, domain.KRWUnhedgedGlobal},
+		{kr("04", "TIGER미국채혼합"), domain.KRListedGlobalETF, domain.KRWUnhedgedGlobal},
+		{us("IEF", "IEF"), domain.USBondETF, domain.USDDirect},
+		{us("BIL", "BIL"), domain.USBondETF, domain.USDDirect},
 		{kr("360750", "TIGER 미국S&P500"), domain.KRListedGlobalETF, domain.KRWUnhedgedGlobal},
 		{kr("379810", "KODEX 미국나스닥100(H)"), domain.KRListedGlobalETF, domain.KRWHedgedGlobal},
 		{kr("144600", "KODEX 은선물(H)"), domain.KRListedGlobalETF, domain.KRWHedgedGlobal},

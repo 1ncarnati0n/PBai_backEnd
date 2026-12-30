@@ -37,6 +37,7 @@ type Bar struct {
 // immutable: a split changes every earlier adjusted price, so bars of two
 // downloads are never joined into one series.
 type BarSet struct {
+	RawID      string // matching unadjusted capture, if available
 	ID         string
 	Market     Market
 	Code       string

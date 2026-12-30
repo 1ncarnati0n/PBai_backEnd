@@ -16,9 +16,9 @@ import (
 // and eight more on 2026-12-22) with 89.
 var maxLeverage = decimal.NewFromInt(5)
 
-// addLeverage fills Leverage. The holdings are worth storing without it, so a
+// AddLeverage fills Leverage. The holdings are worth storing without it, so a
 // failure leaves the factors unknown.
-func (p *Provider) addLeverage(ctx context.Context, holdings []domain.Holding) {
+func (p *Provider) AddLeverage(ctx context.Context, holdings []domain.Holding) {
 	for chunk := range slices.Chunk(holdings, 200) {
 		codes := make([]string, len(chunk))
 		for i, h := range chunk {

@@ -79,6 +79,20 @@ func (s *Strategies) prices(ctx context.Context, c *course, recent bool) (prices
 			p.close[i.Asset][b.Date], dates[b.Date] = b.Close.InexactFloat64(), true
 		}
 	}
+	// Use common local trading dates, retaining US feed gaps even in a mixed portfolio.
+	if kr := p.close[domain.KRAsset]; kr != nil && len(c.Instruments) > 1 {
+		for d := range dates {
+			us := false
+			for a, prices := range p.close {
+				if a != domain.KRAsset && prices[d] > 0 {
+					us = true
+				}
+			}
+			if kr[d] == 0 || !us {
+				delete(dates, d)
+			}
+		}
+	}
 	p.dates = sortedKeys(dates)
 	return p, nil
 }
@@ -220,7 +234,7 @@ func (s *Strategies) advance(ctx context.Context, c *course) error {
 	}
 	fresh := r.days[known:]
 	if len(fresh) > 0 {
-		values := paper.Values(costOf(c))
+		values := paper.ValuesWithCosts(paperCosts(c))
 		for i := range fresh {
 			fresh[i].Value = values[known+1+i]
 		}
@@ -236,7 +250,16 @@ func (s *Strategies) advance(ctx context.Context, c *course) error {
 	return s.store.AddStrategyRecords(ctx, events, fresh)
 }
 
-func costOf(c *course) float64 { return c.Card.Spec.CostPct.InexactFloat64() / 100 }
+func paperCosts(c *course) analytics.Costs {
+	spec := c.Card.Spec
+	if spec.Plan == nil {
+		return analytics.Costs{Trade: spec.CostPct.InexactFloat64() / 100}
+	}
+	costs := costsFor(spec)
+	// Proxy ETF closes have no separate US income or FX history.
+	costs.GainsTax, costs.IncomeTax = 0, 0
+	return costs
+}
 
 // compare finds recorded days whose return the provider now tells differently.
 func (s *Strategies) compare(c *course, r paperRecord, p prices) []domain.StrategyEvent {
@@ -331,7 +354,7 @@ func (s *Strategies) paperView(ctx context.Context, c *course) (PaperView, error
 	state, detail = "ok", "적어 둔 날의 가격이 나중에 바뀐 적이 없습니다"
 	if n := len(c.revised); n > 0 {
 		x := c.revised[n-1]
-		state, detail = "note", fmt.Sprintf("제공처가 나중에 %d번 고쳤습니다. 마지막은 %s %s, 하루 %+.2f%% → %+.2f%%. 기록은 처음 본 값 그대로입니다", n, x.Date, backtestAssets[x.Asset].label, x.Was*100, x.Now*100)
+		state, detail = "note", fmt.Sprintf("제공처가 나중에 %d번 고쳤습니다. 마지막은 %s %s, 하루 %+.2f%% → %+.2f%%. 기록은 처음 본 값 그대로입니다", n, x.Date, assetLabel(x.Asset), x.Was*100, x.Now*100)
 	}
 	add("revised", "가격이 바뀌지 않음", state, detail)
 
@@ -350,7 +373,7 @@ func (s *Strategies) paperView(ctx context.Context, c *course) (PaperView, error
 // replay calculates everything again from the recorded prices and lists the days that differ.
 func replay(p analytics.Paper, r paperRecord, c *course, closed bool) []string {
 	var out []string
-	values := p.Values(costOf(c))
+	values := p.ValuesWithCosts(paperCosts(c))
 	for i, d := range r.days {
 		if math.Abs(values[i+1]/d.Value-1) > replayedTo {
 			out = append(out, d.Date)
@@ -371,8 +394,8 @@ func replay(p analytics.Paper, r paperRecord, c *course, closed bool) []string {
 // official makes the same decisions on the backtest's data, which has the
 // dividends the funds' prices lack. It comes out a month or two later.
 func (s *Strategies) official(ctx context.Context, c *course) (state, detail string, err error) {
-	m, sources, err := s.backtests.load(ctx)
-	if errors.Is(err, ErrNotFound) || slices.ContainsFunc(sources, func(x HistorySource) bool { return x.Provider == "mock" }) {
+	m, sources, err := s.backtests.marketFor(ctx, c.Card.Spec)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalid) || slices.ContainsFunc(sources, func(x HistorySource) bool { return x.Provider == "mock" }) {
 		return "", "", nil
 	}
 	if err != nil {

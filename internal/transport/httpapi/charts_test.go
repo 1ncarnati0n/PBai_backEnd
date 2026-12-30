@@ -145,3 +145,30 @@ func TestChartIndicators(t *testing.T) {
 		}
 	}
 }
+
+func TestChartHistoryDepth(t *testing.T) {
+	srv := newServer(t)
+	auth, url := "Bearer "+token, srv.URL+"/api/v1/charts/KR/005930/bar-sets?depth="
+	if res := do(t, "POST", url+"9", auth, ""); res.StatusCode != 422 {
+		t.Fatal(res.StatusCode)
+	}
+	var prev string
+	for _, depth := range []string{"1", "2"} {
+		res := do(t, "POST", url+depth, auth, "")
+		var v struct {
+			Depth     int
+			CanExtend bool
+			Bars      []struct{ Date string }
+		}
+		if err := json.NewDecoder(res.Body).Decode(&v); err != nil {
+			t.Fatal(err)
+		}
+		if !v.CanExtend || len(v.Bars) != v.Depth*1000 || v.Depth < 1 {
+			t.Fatal(v.Depth, len(v.Bars))
+		}
+		if prev != "" && (v.Depth != 2 || v.Bars[1000].Date != prev) {
+			t.Fatal("history did not extend backwards")
+		}
+		prev = v.Bars[0].Date
+	}
+}

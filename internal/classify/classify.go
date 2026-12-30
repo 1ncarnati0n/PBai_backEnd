@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/1ncarnati0n/PBai_backEnd/internal/domain"
 )
 
@@ -20,6 +22,11 @@ type rules struct {
 	KREtfIssuers     []string `json:"krEtfIssuers"`
 	KRGlobalKeywords []string `json:"krGlobalKeywords"`
 	KRHedgedMarkers  []string `json:"krHedgedMarkers"`
+	KROpenMarkers    []string
+	KRBondKeywords   []string
+	KRMixedKeywords  []string
+	USBondTickers    []string
+	USBillTickers    []string
 	USEtfTickers     []string `json:"usEtfTickers"`
 	USEtfNameWords   []string `json:"usEtfNameWords"`
 }
@@ -57,17 +64,29 @@ func Classify(h domain.Holding, o Overrides) domain.Classification {
 	}
 	name := strings.ToUpper(h.Name)
 	if h.Market == domain.MarketKR {
-		if containsAny(name, defaultRules.KREtfIssuers) && containsAny(name, defaultRules.KRGlobalKeywords) {
+		fund := slices.ContainsFunc(defaultRules.KREtfIssuers, func(issuer string) bool { return strings.HasPrefix(strings.TrimSpace(name), issuer) })
+		bond := fund && containsAny(name, defaultRules.KRBondKeywords) && !containsAny(name, defaultRules.KRMixedKeywords)
+		if fund && containsAny(name, defaultRules.KRGlobalKeywords) {
 			fx := domain.KRWUnhedgedGlobal
-			if containsAny(name, defaultRules.KRHedgedMarkers) {
+			if containsAny(name, defaultRules.KRHedgedMarkers) && !containsAny(name, defaultRules.KROpenMarkers) {
 				fx = domain.KRWHedgedGlobal
 			}
-			return domain.Classification{Track: domain.KRWTrack, AssetClass: domain.KRListedGlobalETF, FxExposure: fx}
+			class := domain.KRListedGlobalETF
+			if bond {
+				class = domain.KRBondETF
+			}
+			return domain.Classification{Track: domain.KRWTrack, AssetClass: class, FxExposure: fx}
+		}
+		if bond {
+			return domain.Classification{Track: domain.KRWTrack, AssetClass: domain.KRBondETF, FxExposure: domain.KRWPure}
 		}
 		return domain.Classification{Track: domain.KRWTrack, AssetClass: domain.KREquity, FxExposure: domain.KRWPure}
 	}
 	class := domain.USEquity
-	if slices.Contains(defaultRules.USEtfTickers, strings.ToUpper(strings.TrimSpace(h.Code))) || containsAny(name, defaultRules.USEtfNameWords) {
+	code := KeyOf(h.Market, h.Code).Code
+	if slices.Contains(defaultRules.USBondTickers, code) || slices.Contains(defaultRules.USBillTickers, code) {
+		class = domain.USBondETF
+	} else if slices.Contains(defaultRules.USEtfTickers, code) || containsAny(name, defaultRules.USEtfNameWords) {
 		class = domain.USETF
 	}
 	return domain.Classification{Track: domain.USDDirectTrack, AssetClass: class, FxExposure: domain.USDDirect}
@@ -76,4 +95,10 @@ func Classify(h domain.Holding, o Overrides) domain.Classification {
 // containsAny reports whether upperName holds any word, compared in upper case.
 func containsAny(upperName string, words []string) bool {
 	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(upperName, strings.ToUpper(w)) })
+}
+
+// Defensive is a portfolio policy, not a guarantee of cash value. Manual group
+// names cannot turn another holding into a short Treasury fund.
+func Defensive(h domain.Holding, c domain.Classification) bool {
+	return h.Market == domain.MarketUS && c.AssetClass == domain.USBondETF && h.Leverage != nil && h.Leverage.Equal(decimal.NewFromInt(1)) && slices.Contains(defaultRules.USBillTickers, KeyOf(h.Market, h.Code).Code)
 }

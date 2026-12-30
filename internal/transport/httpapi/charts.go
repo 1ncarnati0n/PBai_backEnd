@@ -25,17 +25,25 @@ type BarSetInput struct {
 }
 
 type ChartQuery struct {
+	Limit      int      `query:"limit" minimum:"1" maximum:"8000" doc:"Return at most this many bars after grouping, newest first for selection"`
+	Skip       int      `query:"skip" minimum:"0" maximum:"8000" doc:"Number of newest grouped bars to skip"`
 	Interval   string   `query:"interval" enum:"day,week,month" default:"day" doc:"Bars to build from the stored daily ones"`
 	Indicators []string `query:"indicator,explode" maxItems:"16" doc:"Repeat for each one: an id from the indicator list and its parameters, such as bb:20:2"`
 }
 
 func (o ChartQuery) app() app.ChartOptions {
-	return app.ChartOptions{Interval: domain.Interval(o.Interval), Indicators: o.Indicators}
+	return app.ChartOptions{Limit: o.Limit, Skip: o.Skip, Interval: domain.Interval(o.Interval), Indicators: o.Indicators}
 }
 
 type symbolChartInput struct {
 	SymbolInput
 	ChartQuery
+}
+
+type captureChartInput struct {
+	SymbolInput
+	ChartQuery
+	Depth int `query:"depth" minimum:"1" maximum:"8" default:"1" doc:"Number of 1000-day windows to download together"`
 }
 
 type barSetChartInput struct {
@@ -77,8 +85,10 @@ func registerCharts(api huma.API, d Deps) {
 		OperationID: "captureBars", Method: http.MethodPost, Path: "/api/v1/charts/{market}/{code}/bar-sets",
 		Summary: "Download daily bars from the provider and store them as a new set", Tags: []string{"chart"},
 		DefaultStatus: http.StatusCreated,
-	}, func(ctx context.Context, in *symbolChartInput) (*ChartOutput, error) {
-		v, err := d.Charts.Capture(ctx, domain.Market(in.Market), in.Code, in.app())
+	}, func(ctx context.Context, in *captureChartInput) (*ChartOutput, error) {
+		options := in.app()
+		options.Depth = in.Depth
+		v, err := d.Charts.Capture(ctx, domain.Market(in.Market), in.Code, options)
 		return view(ctx, v, err)
 	})
 

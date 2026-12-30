@@ -68,6 +68,17 @@ type Bar struct {
 	Volume    string
 }
 
+type BarPair struct {
+	AdjustedID string
+	RawID      string
+}
+
+type BarPayload struct {
+	SetID  string
+	Digest string
+	Owner  string
+}
+
 type BarSet struct {
 	ID         string
 	Market     string
@@ -82,6 +93,22 @@ type Candidate struct {
 	RunID string
 	At    string
 	Body  string
+}
+
+type CandidateReview struct {
+	ID          int64
+	CandidateID string
+	At          string
+	Verdict     string
+	Reason      string
+}
+
+type CaptureRun struct {
+	ID       int64
+	Recorded string
+	State    string
+	Detail   string
+	Attempts int64
 }
 
 type ChartLine struct {
@@ -119,6 +146,17 @@ type HistorySet struct {
 	Source     string
 	CapturedAt string
 	Points     string
+}
+
+type InvestmentNote struct {
+	ID              string
+	SnapshotID      string
+	BarSetID        string
+	Created         string
+	Reason          string
+	ReviewCondition string
+	ReviewDate      string
+	Reviewed        sql.NullString
 }
 
 type LearningEvent struct {

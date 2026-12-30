@@ -48,6 +48,8 @@ type AssetClass string
 const (
 	KREquity          AssetClass = "kr_equity"
 	KRListedGlobalETF AssetClass = "kr_listed_global_etf"
+	KRBondETF         AssetClass = "kr_bond_etf"
+	USBondETF         AssetClass = "us_bond_etf"
 	KRWCash           AssetClass = "krw_cash"
 	USEquity          AssetClass = "us_equity"
 	USETF             AssetClass = "us_etf"
@@ -56,7 +58,7 @@ const (
 
 func (c AssetClass) Track() Track {
 	switch c {
-	case USEquity, USETF, USDCash:
+	case USEquity, USETF, USBondETF, USDCash:
 		return USDDirectTrack
 	}
 	return KRWTrack
@@ -79,7 +81,7 @@ func (e FxExposure) USDExposed() bool { return e == KRWUnhedgedGlobal || e == US
 // changing a rule or override cannot rewrite history.
 type Classification struct {
 	Track      Track      `json:"track" enum:"krw_track,usd_direct_track"`
-	AssetClass AssetClass `json:"assetClass" enum:"kr_equity,kr_listed_global_etf,krw_cash,us_equity,us_etf,usd_cash"`
+	AssetClass AssetClass `json:"assetClass" enum:"kr_equity,kr_listed_global_etf,kr_bond_etf,krw_cash,us_equity,us_etf,us_bond_etf,usd_cash"`
 	FxExposure FxExposure `json:"fxExposure" enum:"krw_pure,krw_hedged_global,krw_unhedged_global,usd_direct"`
 }
 
@@ -88,7 +90,7 @@ type Classification struct {
 type AssignedClassification struct {
 	Market     Market     `json:"market" enum:"KR,US"`
 	Code       string     `json:"code"`
-	AssetClass AssetClass `json:"assetClass" enum:"kr_equity,kr_listed_global_etf,us_equity,us_etf"`
+	AssetClass AssetClass `json:"assetClass" enum:"kr_equity,kr_listed_global_etf,kr_bond_etf,us_equity,us_etf,us_bond_etf"`
 	FxExposure FxExposure `json:"fxExposure" enum:"krw_pure,krw_hedged_global,krw_unhedged_global,usd_direct"`
 }
 
@@ -101,7 +103,9 @@ func (a AssignedClassification) Check() error {
 		ok = a.Market == MarketKR && a.FxExposure == KRWPure
 	case KRListedGlobalETF:
 		ok = a.Market == MarketKR && (a.FxExposure == KRWHedgedGlobal || a.FxExposure == KRWUnhedgedGlobal)
-	case USEquity, USETF:
+	case KRBondETF:
+		ok = a.Market == MarketKR && (a.FxExposure == KRWPure || a.FxExposure == KRWHedgedGlobal || a.FxExposure == KRWUnhedgedGlobal)
+	case USEquity, USETF, USBondETF:
 		ok = a.Market == MarketUS && a.FxExposure == USDDirect
 	}
 	if !ok {

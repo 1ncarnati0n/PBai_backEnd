@@ -110,3 +110,18 @@ func TestDailyProfitIsWholeOrUnknown(t *testing.T) {
 		t.Errorf("one unknown: %v", v.DailyProfitLossKRW)
 	}
 }
+
+func TestLedgerNewSnapshotRefreshesCachedRecord(t *testing.T) {
+	m := mock.New()
+	port, _, id := newService(t, m)
+	must(t)(port.Capture(ctx, id))
+	r := &recorded{Provider: m}
+	l := NewLedger(r, port, NewSecurities(m, m, port.store.(*sqlite.Store)))
+	if _, err := l.Read(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	must(t)(port.Capture(ctx, id))
+	if _, err := l.Read(ctx, id); err != nil || r.reads != 2 {
+		t.Fatalf("reads %d, error %v", r.reads, err)
+	}
+}

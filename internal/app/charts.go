@@ -27,6 +27,11 @@ type BarStore interface {
 
 // ChartView is one stored bar set with its indicators.
 type ChartView struct {
+	RawBarSetID      string          `json:"rawBarSetId" doc:"Matching original daily series, empty on legacy captures"`
+	TotalBars        int             `json:"totalBars" doc:"Bar count before paging, at this interval"`
+	FirstDate        string          `json:"firstDate" doc:"First available date in this stored set"`
+	Depth            int             `json:"depth" doc:"Number of 1000-day windows in the underlying set, including a partial last window"`
+	CanExtend        bool            `json:"canExtend" doc:"A deeper download may contain older dates"`
 	BarSetID         string          `json:"barSetId"`
 	Market           domain.Market   `json:"market" enum:"KR,US"`
 	Code             string          `json:"code"`
@@ -46,8 +51,10 @@ type ChartView struct {
 // ChartOptions choose what is computed from a stored set. The zero value is
 // daily bars without extra indicators.
 type ChartOptions struct {
-	Interval   domain.Interval
-	Indicators []string // as indicator.Parse reads them
+	Limit, Skip int // newest first for paging; results are still chronological
+	Depth       int // requested windows of daily bars, only when capturing
+	Interval    domain.Interval
+	Indicators  []string // as indicator.Parse reads them
 }
 
 type IndicatorDefinition = indicator.Definition
@@ -65,14 +72,23 @@ type IndicatorLine struct {
 	Values []*decimal.Decimal `json:"values" doc:"One per bar; null when unknown: warm-up, undefined, or an unfinished bar"`
 }
 
+// HeikinAshi is for display only. Studies and returns use the original prices.
+type HeikinAshi struct {
+	Open  decimal.Decimal `json:"open"`
+	High  decimal.Decimal `json:"high"`
+	Low   decimal.Decimal `json:"low"`
+	Close decimal.Decimal `json:"close"`
+}
+
 type ChartBar struct {
-	Date    string          `json:"date" format:"date" doc:"Trading date in the market's own time zone; the first one of a week or month"`
-	Through string          `json:"through" format:"date" doc:"Last trading date in the bar; the same as date for a daily bar"`
-	Open    decimal.Decimal `json:"open"`
-	High    decimal.Decimal `json:"high"`
-	Low     decimal.Decimal `json:"low"`
-	Close   decimal.Decimal `json:"close"`
-	Volume  decimal.Decimal `json:"volume" doc:"0 on a halted day"`
+	HeikinAshi HeikinAshi      `json:"heikinAshi" doc:"Synthetic OHLC computed after grouping bars by interval"`
+	Date       string          `json:"date" format:"date" doc:"Trading date in the market's own time zone; the first one of a week or month"`
+	Through    string          `json:"through" format:"date" doc:"Last trading date in the bar; the same as date for a daily bar"`
+	Open       decimal.Decimal `json:"open"`
+	High       decimal.Decimal `json:"high"`
+	Low        decimal.Decimal `json:"low"`
+	Close      decimal.Decimal `json:"close"`
+	Volume     decimal.Decimal `json:"volume" doc:"0 on a halted day"`
 	// Against the bar before, which a price from an after-market session can end.
 	Change        *decimal.Decimal `json:"change" nullable:"true" doc:"close less the close of the bar before; null for the first bar"`
 	ChangeRatePct *decimal.Decimal `json:"changeRatePct" nullable:"true" doc:"change over the close of the bar before, in percent"`
@@ -114,17 +130,44 @@ func (c *Charts) Capture(ctx context.Context, m domain.Market, code string, o Ch
 		return ChartView{}, ErrUnavailable
 	}
 	k := classify.KeyOf(m, code)
+	if o.Depth < 0 || o.Depth > marketdata.MaxChartDepth {
+		return ChartView{}, fmt.Errorf("%w: invalid history depth", ErrInvalid)
+	}
+	depth := max(1, o.Depth)
 	shared := context.WithoutCancel(ctx)
-	done := c.captures.DoChan(string(k.Market)+"/"+k.Code, func() (any, error) {
+	done := c.captures.DoChan(fmt.Sprintf("%s/%s/%d", k.Market, k.Code, depth), func() (any, error) {
 		ctx, cancel := context.WithTimeout(shared, captureTimeout)
 		defer cancel()
 		// Stamped first: a bar read just before the close must not pass as finished.
 		at := c.now().UTC()
-		set, err := c.reader.DailyBars(ctx, k.Market, k.Code)
+		set, err := c.reader.HistoryBars(ctx, k.Market, k.Code, depth)
 		if err != nil {
 			return nil, err
 		}
 		set.ID, set.Market, set.Code, set.CapturedAt = c.newID(), k.Market, k.Code, at
+		reader, canRead := c.reader.(interface {
+			RawBars(context.Context, domain.Market, string, int) (domain.BarSet, error)
+		})
+		writer, canWrite := c.store.(interface {
+			AddChartPair(context.Context, domain.BarSet, domain.BarSet) error
+		})
+		if canRead && canWrite {
+			raw, err := reader.RawBars(ctx, k.Market, k.Code, depth)
+			if err != nil {
+				return nil, err
+			}
+			if !set.Adjusted || raw.Adjusted || raw.Provider != set.Provider || len(raw.Bars) != len(set.Bars) {
+				return nil, marketdata.ErrUpstream
+			}
+			for i, b := range raw.Bars {
+				if b.Date != set.Bars[i].Date {
+					return nil, marketdata.ErrUpstream
+				}
+			}
+			raw.ID, raw.Market, raw.Code, raw.CapturedAt = c.newID(), k.Market, k.Code, at
+			set.RawID = raw.ID
+			return set, writer.AddChartPair(ctx, set, raw)
+		}
 		return set, c.store.AddBarSet(ctx, set)
 	})
 	select {
@@ -134,7 +177,7 @@ func (c *Charts) Capture(ctx context.Context, m domain.Market, code string, o Ch
 		if r.Err != nil {
 			return ChartView{}, r.Err
 		}
-		return c.view(r.Val.(domain.BarSet), o.Interval, requests)
+		return c.view(r.Val.(domain.BarSet), o, requests)
 	}
 }
 
@@ -149,7 +192,7 @@ func (c *Charts) Latest(ctx context.Context, m domain.Market, code string, o Cha
 	if err != nil {
 		return ChartView{}, err
 	}
-	return c.view(set, o.Interval, requests)
+	return c.view(set, o, requests)
 }
 
 // BarSet reads one stored set.
@@ -162,7 +205,7 @@ func (c *Charts) BarSet(ctx context.Context, id string, o ChartOptions) (ChartVi
 	if err != nil {
 		return ChartView{}, err
 	}
-	return c.view(set, o.Interval, requests)
+	return c.view(set, o, requests)
 }
 
 // Indicators lists what a chart can be asked for.
@@ -188,7 +231,11 @@ func parseIndicators(texts []string) ([]indicator.Request, error) {
 	return out, nil
 }
 
-func (c *Charts) view(s domain.BarSet, interval domain.Interval, requests []indicator.Request) (ChartView, error) {
+func (c *Charts) view(s domain.BarSet, o ChartOptions, requests []indicator.Request) (ChartView, error) {
+	interval := o.Interval
+	if o.Limit < 0 || o.Skip < 0 {
+		return ChartView{}, fmt.Errorf("%w: invalid chart range", ErrInvalid)
+	}
 	bars, unfinished, err := s.Periods(interval)
 	if err != nil {
 		return ChartView{}, fmt.Errorf("bar set %s: %w", s.ID, err)
@@ -197,8 +244,10 @@ func (c *Charts) view(s domain.BarSet, interval domain.Interval, requests []indi
 	if unfinished {
 		finished--
 	}
+	depth := max(1, (len(s.Bars)+marketdata.ChartWindow-1)/marketdata.ChartWindow)
 	v := ChartView{
-		BarSetID: s.ID, Market: s.Market, Code: s.Code, Currency: s.Market.Currency(),
+		Depth: depth, CanExtend: depth < marketdata.MaxChartDepth && len(s.Bars) == depth*marketdata.ChartWindow,
+		RawBarSetID: s.RawID, BarSetID: s.ID, Market: s.Market, Code: s.Code, Currency: s.Market.Currency(),
 		Source: c.source, Provider: s.Provider, Adjusted: s.Adjusted, AsOf: s.CapturedAt,
 		IndicatorVersion: indicator.Version, Interval: interval.OrDay(),
 		Bars: make([]ChartBar, len(bars)), SMA: make([]SMALine, len(smaWindows)),
@@ -206,8 +255,18 @@ func (c *Charts) view(s domain.BarSet, interval domain.Interval, requests []indi
 	}
 	closes := make([]decimal.Decimal, finished)
 	series := indicator.Series{High: make([]float64, finished), Low: make([]float64, finished), Close: make([]float64, finished), Volume: make([]float64, finished)}
+	two, four := decimal.NewFromInt(2), decimal.NewFromInt(4)
 	for i, b := range bars {
-		v.Bars[i] = ChartBar{Date: b.Date, Through: b.Through, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume, Finished: i < finished}
+		// Seed the first open from this bar, then use the preceding synthetic body.
+		bodyOpen, bodyClose := b.Open, b.Close
+		if i > 0 {
+			prev := v.Bars[i-1].HeikinAshi
+			bodyOpen, bodyClose = prev.Open, prev.Close
+		}
+		open := bodyOpen.Add(bodyClose).DivRound(two, 12)
+		close := b.Open.Add(b.High).Add(b.Low).Add(b.Close).Div(four)
+		ha := HeikinAshi{Open: open, Close: close, High: decimal.Max(b.High, open, close), Low: decimal.Min(b.Low, open, close)}
+		v.Bars[i] = ChartBar{HeikinAshi: ha, Date: b.Date, Through: b.Through, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume, Finished: i < finished}
 		if i > 0 {
 			prev := bars[i-1].Close
 			change := b.Close.Sub(prev)
@@ -242,6 +301,28 @@ func (c *Charts) view(s domain.BarSet, interval domain.Interval, requests []indi
 		if v.FutureDates, err = interval.After(bars[len(bars)-1].Through, ahead); err != nil {
 			return ChartView{}, fmt.Errorf("bar set %s: %w", s.ID, err)
 		}
+	}
+	// Page after grouping and computing: even the first bar in a page needs its predecessors.
+	v.TotalBars = len(bars)
+	if len(bars) > 0 {
+		v.FirstDate = bars[0].Date
+	}
+	end := max(0, len(bars)-o.Skip)
+	start := 0
+	if o.Limit > 0 {
+		start = max(0, end-o.Limit)
+	}
+	v.Bars = v.Bars[start:end]
+	for i := range v.SMA {
+		v.SMA[i].Values = v.SMA[i].Values[start:end]
+	}
+	for _, study := range v.Indicators {
+		for i := range study.Lines {
+			study.Lines[i].Values = study.Lines[i].Values[start:end]
+		}
+	}
+	if o.Skip > 0 {
+		v.FutureDates = []string{}
 	}
 	return v, nil
 }

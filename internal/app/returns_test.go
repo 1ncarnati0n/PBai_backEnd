@@ -35,6 +35,9 @@ func TestReturnsSince(t *testing.T) {
 		t.Fatalf("%+v, %v", v, err)
 	}
 	// Solved apart from this code: 20,000,000 for 660 days, 15,000,000 for 324, less 326,340 for 142.
+	if v.Breakdown == nil || v.Breakdown.DividendsKRW.String() != "74617.5" || v.Breakdown.Unmatched != 0 || !v.Breakdown.RestKRW.IsZero() {
+		t.Fatalf("reconciliation: %+v", v.Breakdown)
+	}
 	if v.Return.PeriodPct.String() != "15.58" {
 		t.Errorf("period = %s", v.Return.PeriodPct)
 	}
@@ -117,5 +120,24 @@ func TestRestOfAChange(t *testing.T) {
 	v, err := s.Rest(ctx, second.SnapshotID, first.SnapshotID)
 	if err != nil || v.Decision.State != Allowed || !v.Split.NetPaidInKRW.Equal(*won(1_000_000)) || !v.Split.RestKRW.IsZero() {
 		t.Errorf("a deposit between: %+v, %v", v, err)
+	}
+}
+
+func TestReturnsPendingAndMissingBooking(t *testing.T) {
+	for _, settled := range []bool{true, false} {
+		s, _, id := returnsAt(t, mock.New(), func(rows []domain.Transaction) []domain.Transaction {
+			return append(rows, domain.Transaction{Market: domain.MarketKR, Type: domain.TxBuy, Date: "2026-12-24", Settled: settled, Currency: domain.KRW, Net: won(800)})
+		})
+		v, err := s.Since(ctx, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settled {
+			if v.Decision.State != Withheld || v.Return != nil {
+				t.Fatal(v)
+			}
+		} else if v.Decision.State != Estimated || v.Pending.Count != 1 || v.Pending.NetKRW.String() != "-800" || v.GainKRW.String() != "4209440" {
+			t.Fatal(v)
+		}
 	}
 }

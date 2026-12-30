@@ -18,6 +18,14 @@ type addPaperInput struct {
 	}
 }
 
+type reviewInput struct {
+	ID   string `path:"id"`
+	Body struct {
+		Verdict string `json:"verdict" enum:"study,hold,discard"`
+		Reason  string `json:"reason" minLength:"1" maxLength:"500"`
+	}
+}
+
 func registerResearch(api huma.API, d Deps) {
 	const path = "/api/v1/research"
 	out := func(ctx context.Context, v app.ResearchView, err error) (*ResearchOutput, error) {
@@ -29,6 +37,11 @@ func registerResearch(api huma.API, d Deps) {
 	op := func(id, method, path, summary string) huma.Operation {
 		return huma.Operation{OperationID: id, Method: method, Path: path, Summary: summary, Tags: []string{"research"}, DefaultStatus: http.StatusOK}
 	}
+	huma.Register(api, op("reviewCandidate", http.MethodPost, path+"/candidates/{id}/reviews", "Record a decision and reason without changing the strategy"),
+		func(ctx context.Context, in *reviewInput) (*ResearchOutput, error) {
+			v, err := d.Research.Review(ctx, in.ID, in.Body.Verdict, in.Body.Reason)
+			return out(ctx, v, err)
+		})
 	huma.Register(api, op("getResearch", http.MethodGet, path, "Papers gathered, and candidates for strategies drawn from them"),
 		func(ctx context.Context, _ *struct{}) (*ResearchOutput, error) {
 			v, err := d.Research.Get(ctx)

@@ -55,7 +55,16 @@ type Candidate struct {
 	Body  CandidateBody
 }
 
+type CandidateReview struct {
+	CandidateID string    `json:"candidateId"`
+	At          time.Time `json:"at"`
+	Verdict     string    `json:"verdict" enum:"study,hold,discard"`
+	Reason      string    `json:"reason"`
+}
+
 type CandidateBody struct {
+	Model      string       `json:"model,omitempty"`
+	Invented   bool         `json:"invented,omitempty"`
 	Name       string       `json:"name"`
 	Hypothesis string       `json:"hypothesis" doc:"Why it should work"`
 	Against    string       `json:"against" doc:"Why it may not"`
