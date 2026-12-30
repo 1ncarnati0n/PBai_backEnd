@@ -185,14 +185,20 @@ type Rules struct {
 }
 
 type Costs struct {
-	Monthly, Exchange, Expense         float64 // initial-capital units, one-way FX fraction, annual fraction
-	Trade                              float64 // fraction of each amount traded
-	GainsTax, IncomeTax, DividendYield float64
-	Deduction                          float64 // yearly, as a fraction of the starting money
+	openPosition                             bool // A paper mark does not liquidate at the end of each daily replay.
+	KoreaYield, KoreaIncomeTax, KoreaSellTax float64
+	Fees                                     map[domain.BacktestAsset]float64
+	Monthly, Exchange, Expense               float64 // initial-capital units, one-way FX fraction, annual fraction
+	Trade                                    float64 // fraction of each amount traded
+	GainsTax, IncomeTax, DividendYield       float64
+	Deduction                                float64 // yearly, as a fraction of the starting money
 }
 
 // Untaxed preserves deposits and all non-tax costs.
-func (c Costs) Untaxed() Costs { c.GainsTax, c.IncomeTax = 0, 0; return c }
+func (c Costs) Untaxed() Costs {
+	c.GainsTax, c.IncomeTax, c.KoreaIncomeTax, c.KoreaSellTax = 0, 0, 0, 0
+	return c
+}
 
 // Path is a strategy's value at each close, 1 at the first.
 type Path struct {
@@ -280,12 +286,16 @@ func (m Market) simulate(r Rules, c Costs, krw bool, start, end, lag int) Path {
 		if krw {
 			rate = m.FX[i] / m.FX[i-1]
 		}
-		drag := 1.0
-		if c.Expense > 0 {
-			drag = math.Pow(1-c.Expense, float64(daysBetween(m.Dates[i-1], m.Dates[i]))/365.25)
+		years := 0.0
+		if c.Expense > 0 || len(c.Fees) > 0 || c.KoreaYield > 0 {
+			years = float64(daysBetween(m.Dates[i-1], m.Dates[i])) / 365.25
 		}
 		v := 0.0
 		for k, a := range assets {
+			drag := 1.0
+			if expense := c.Expense + c.Fees[a]; expense > 0 {
+				drag = math.Pow(1-expense, years)
+			}
 			fx := rate
 			h := m.Assets[a]
 			paid := c.DividendYield / 252
@@ -293,7 +303,11 @@ func (m Market) simulate(r Rules, c Costs, krw bool, start, end, lag int) Path {
 				paid = h.Income[i]
 			}
 			if a == domain.KRAsset {
-				fx, paid = 1, 0
+				// The KR series is price-only. Reinvest assumed cash income net of withholding.
+				income := held[k] * c.KoreaYield * years * (1 - c.KoreaIncomeTax)
+				held[k] = (held[k]*h.Level[i]/h.Level[i-1] + income) * drag
+				v += held[k]
+				continue
 			}
 			if c.IncomeTax == 0 {
 				paid = 0 // without tax it does not matter what was paid out
@@ -318,7 +332,7 @@ func (m Market) simulate(r Rules, c Costs, krw bool, start, end, lag int) Path {
 				if changed && r.Rebalance != "monthly" && !(r.Rebalance == "yearly" && m.yearEnd(at)) {
 					goal = moved(held, now, want, v)
 				}
-				traded, exchanged := 0.0, 0.0
+				traded, exchanged, saleTax := 0.0, 0.0, 0.0
 				for k := range held {
 					to := goal[k] * v
 					if assets[k] == domain.KRAsset {
@@ -328,6 +342,8 @@ func (m Market) simulate(r Rules, c Costs, krw bool, start, end, lag int) Path {
 						sold := 1 - to/held[k]
 						if assets[k] != domain.KRAsset {
 							realised += sold * (held[k] - basis[k])
+						} else {
+							saleTax += (held[k] - to) * c.KoreaSellTax
 						}
 						basis[k] *= 1 - sold
 					} else {
@@ -341,11 +357,11 @@ func (m Market) simulate(r Rules, c Costs, krw bool, start, end, lag int) Path {
 				if v > 0 {
 					p.Turnover += traded / 2 / v
 					for k := range held {
-						held[k] *= 1 - fee/v
+						held[k] *= 1 - (fee+saleTax)/v
 					}
 				}
 				realised -= fee
-				v -= fee
+				v -= fee + saleTax
 				now = want
 			}
 		}
@@ -355,11 +371,13 @@ func (m Market) simulate(r Rules, c Costs, krw bool, start, end, lag int) Path {
 			p.Contributed += c.Monthly
 			v += buy(c.Monthly, c.Trade)
 		}
-		if i == end {
+		if i == end && !c.openPosition {
 			for k, a := range assets {
 				if a != domain.KRAsset {
 					realised += held[k] - basis[k]
 					v -= held[k] * c.Exchange
+				} else {
+					v -= held[k] * c.KoreaSellTax
 				}
 			}
 			p.Values = append(p.Values, v/units)

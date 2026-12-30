@@ -148,13 +148,13 @@ func TestPreviewUsesSavedSnapshotAndTargetVersion(t *testing.T) {
 		s, acc := newTargets(t, m)
 		snap := must(t)(s.portfolio.Latest(ctx, acc))
 		costs := domain.TradingCosts{}
-		if v, err := s.Preview(ctx, acc, snap.SnapshotID, 0, costs); err != nil || v.Plan != nil {
+		if v, err := s.Preview(ctx, acc, snap.SnapshotID, 0, costs, RebalanceScenario{}); err != nil || v.Plan != nil {
 			t.Fatal(v)
 		}
 		if _, err := s.Save(ctx, acc, 0, targets("sp500", "60", "cash", "40"), false); err != nil {
 			t.Fatal(err)
 		}
-		v, err := s.Preview(ctx, acc, snap.SnapshotID, 1, costs)
+		v, err := s.Preview(ctx, acc, snap.SnapshotID, 1, costs, RebalanceScenario{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,10 +162,10 @@ func TestPreviewUsesSavedSnapshotAndTargetVersion(t *testing.T) {
 		if v.Decision.State != want || (v.Plan == nil) != (want == Withheld) {
 			t.Fatal(failed, v)
 		}
-		if _, err := s.Preview(ctx, acc, "stale", 1, costs); !errors.Is(err, ErrConflict) {
+		if _, err := s.Preview(ctx, acc, "stale", 1, costs, RebalanceScenario{}); !errors.Is(err, ErrConflict) {
 			t.Error(err)
 		}
-		if _, err := s.Preview(ctx, acc, snap.SnapshotID, 0, costs); !errors.Is(err, ErrConflict) {
+		if _, err := s.Preview(ctx, acc, snap.SnapshotID, 0, costs, RebalanceScenario{}); !errors.Is(err, ErrConflict) {
 			t.Error(err)
 		}
 	}

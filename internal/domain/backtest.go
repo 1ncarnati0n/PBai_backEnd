@@ -48,18 +48,26 @@ const (
 var BacktestAssets = []BacktestAsset{USStock, ExUSStock, USBond, USBill}
 
 type BacktestWeight struct {
-	Asset BacktestAsset   `json:"asset" enum:"us_stock,exus_stock,us_bond,us_bill"`
+	Asset BacktestAsset   `json:"asset" enum:"us_stock,exus_stock,us_bond,us_bill,kr_asset"`
 	Pct   decimal.Decimal `json:"pct"`
 }
 
 const KRAsset BacktestAsset = "kr_asset"
 
+// Extra costs and domestic distributions are explicit scenario inputs, never inferred tax rates.
+type PlanAssumptions struct {
+	KoreaYieldPct     decimal.Decimal                   `json:"koreaYieldPct"`
+	KoreaIncomeTaxPct decimal.Decimal                   `json:"koreaIncomeTaxPct"`
+	KoreaSellTaxPct   decimal.Decimal                   `json:"koreaSellTaxPct"`
+	Fees              map[BacktestAsset]decimal.Decimal `json:"fees"`
+}
 type BacktestPlan struct {
-	KoreaCode   string          `json:"koreaCode" maxLength:"6"`
-	KoreaPct    decimal.Decimal `json:"koreaPct"`
-	MonthlyKRW  decimal.Decimal `json:"monthlyKrw"`
-	ExchangePct decimal.Decimal `json:"exchangePct"`
-	ExpensePct  decimal.Decimal `json:"expensePct"`
+	Assumptions *PlanAssumptions `json:"assumptions,omitempty"`
+	KoreaCode   string           `json:"koreaCode" maxLength:"6"`
+	KoreaPct    decimal.Decimal  `json:"koreaPct"`
+	MonthlyKRW  decimal.Decimal  `json:"monthlyKrw"`
+	ExchangePct decimal.Decimal  `json:"exchangePct"`
+	ExpensePct  decimal.Decimal  `json:"expensePct"`
 }
 
 // BacktestSpec is everything that decides a backtest's result, besides the data.

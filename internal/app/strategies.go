@@ -143,7 +143,7 @@ type StrategyUse struct {
 }
 
 type StrategyUseLine struct {
-	Asset     domain.BacktestAsset `json:"asset" enum:"us_stock,exus_stock,us_bond,us_bill"`
+	Asset     domain.BacktestAsset `json:"asset" enum:"us_stock,exus_stock,us_bond,us_bill,kr_asset"`
 	Pct       decimal.Decimal      `json:"pct" doc:"Of the brokerage accounts"`
 	AmountKRW *decimal.Decimal     `json:"amountKrw" nullable:"true"`
 }
@@ -337,11 +337,20 @@ func rulesOf(s domain.BacktestSpec) analytics.Rules {
 	for _, x := range s.Weights {
 		w[x.Asset] = x.Pct.InexactFloat64() / 100
 	}
+	if s.Plan != nil && s.Plan.KoreaPct.IsPositive() {
+		w[domain.KRAsset] = s.Plan.KoreaPct.InexactFloat64() / 100
+	}
 	return analytics.Rules{Weights: w, Rebalance: s.Rebalance, TrendMonths: s.TrendMonths}
 }
 
 func sameRules(a, b domain.BacktestSpec) bool {
-	return a.Rebalance == b.Rebalance && a.TrendMonths == b.TrendMonths &&
+	domestic := func(s domain.BacktestSpec) string {
+		if s.Plan == nil || s.Plan.KoreaPct.IsZero() {
+			return ""
+		}
+		return s.Plan.KoreaCode + ":" + s.Plan.KoreaPct.String()
+	}
+	return domestic(a) == domestic(b) && a.Rebalance == b.Rebalance && a.TrendMonths == b.TrendMonths &&
 		slices.EqualFunc(a.Weights, b.Weights, func(x, y BacktestWeight) bool { return x.Asset == y.Asset && x.Pct.Equal(y.Pct) })
 }
 
@@ -377,11 +386,8 @@ func (s *Strategies) Register(ctx context.Context, card domain.StrategyCard) (St
 	if card.Spec, err = normalise(card.Spec); err != nil {
 		return StrategiesView{}, err
 	}
-	if card.Spec.Plan != nil {
-		return bad("국내 종목과 적립·비용 설정은 백테스트 전용입니다")
-	}
 	// Only to refuse what could never be tested; the figures are not looked at.
-	m, _, err := s.backtests.ready(ctx)
+	m, _, err := s.backtests.marketFor(ctx, card.Spec)
 	if err != nil {
 		return StrategiesView{}, err
 	}
@@ -394,6 +400,9 @@ func (s *Strategies) Register(ctx context.Context, card domain.StrategyCard) (St
 		if slices.Contains(needed, i.Asset) {
 			x.Instruments = append(x.Instruments, i)
 		}
+	}
+	if p := card.Spec.Plan; p != nil && p.KoreaPct.IsPositive() {
+		x.Instruments = append(x.Instruments, domain.Instrument{Asset: domain.KRAsset, Market: domain.MarketKR, Code: p.KoreaCode, Name: "국내 종목 " + p.KoreaCode})
 	}
 	if x.TriedBefore, x.Tries, err = s.backtests.tried(ctx, card.Spec); err != nil {
 		return StrategiesView{}, err
@@ -786,14 +795,14 @@ func (s *Strategies) settled(ctx context.Context) (StrategiesView, error) {
 func weightsText(w []BacktestWeight) string {
 	var out []string
 	for _, x := range w {
-		out = append(out, fmt.Sprintf("%s %s%%", backtestAssets[x.Asset].label, x.Pct))
+		out = append(out, fmt.Sprintf("%s %s%%", assetLabel(x.Asset), x.Pct))
 	}
 	return strings.Join(out, ", ")
 }
 
 func toWeights(w map[domain.BacktestAsset]float64) []BacktestWeight {
 	out := []BacktestWeight{}
-	for _, a := range domain.BacktestAssets {
+	for _, a := range append(slices.Clone(domain.BacktestAssets), domain.KRAsset) {
 		if w[a] > 0 {
 			out = append(out, BacktestWeight{Asset: a, Pct: decimal.NewFromFloat(w[a] * 100).Round(2)})
 		}
@@ -808,7 +817,7 @@ func sameWeights(a, b []BacktestWeight) bool {
 func missingNames(assets []domain.BacktestAsset) string {
 	var out []string
 	for _, a := range assets {
-		out = append(out, backtestAssets[a].label)
+		out = append(out, assetLabel(a))
 	}
 	slices.Sort(out)
 	return strings.Join(slices.Compact(out), ", ")

@@ -39,3 +39,30 @@ func TestStrategiesOverHTTP(t *testing.T) {
 		t.Errorf("%+v", v.Items[0])
 	}
 }
+
+func TestMixedStrategy(t *testing.T) {
+	base := newServer(t).URL + "/api/v1"
+	spec := call[app.BacktestDataView](t, "POST", base+"/backtest-data/refresh", "", 200).Defaults
+	call[map[string]any](t, "POST", base+"/charts/KR/005930/bar-sets", "", 201)
+	spec.Weights = []domain.BacktestWeight{{Asset: domain.USStock, Pct: decimal.NewFromInt(50)}}
+	spec.Plan = &domain.BacktestPlan{KoreaCode: "005930", KoreaPct: decimal.NewFromInt(50), MonthlyKRW: decimal.NewFromInt(50000), Assumptions: &domain.PlanAssumptions{KoreaYieldPct: decimal.NewFromInt(2), Fees: map[domain.BacktestAsset]decimal.Decimal{domain.KRAsset: decimal.NewFromInt(1)}}}
+	body, err := json.Marshal(domain.StrategyCard{Name: "혼합", Hypothesis: "덜 흔들린다", Reason: "goal", Spec: spec, MaxDrawdownPct: decimal.NewFromInt(90), MaxLagPct: decimal.NewFromInt(9)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := call[app.StrategiesView](t, "POST", base+"/strategies", string(body), 200).Items[0]
+	if x.State != "paper" || len(x.Instruments) != 2 || x.Instruments[1].Code != "005930" {
+		t.Fatal(x.State, x.Instruments)
+	}
+}
+func TestScreen(t *testing.T) {
+	url := newServer(t).URL + "/api/v1/screener"
+	p := call[app.ScreenPage](t, "GET", url+"?market=US&kind=STOCK&query=애플", "", 200)
+	if p.Total != 1 || len(p.Rows) != 1 || p.Rows[0].Factors == nil || p.Rows[0].Security.Code != "AAPL" {
+		t.Fatal(p)
+	}
+	p = call[app.ScreenPage](t, "GET", url+"?offset=8", "", 200)
+	if p.Total <= 8 || len(p.Rows) != p.Total-8 {
+		t.Fatal(p)
+	}
+}

@@ -51,7 +51,25 @@ type searchInput struct {
 	Query string `query:"q" required:"true" minLength:"1" maxLength:"50" doc:"Part of a name, or the start of a code"`
 }
 
+type screenInput struct {
+	Market string `query:"market" enum:"KR,US"`
+	Kind   string `query:"kind" enum:"STOCK,ETF"`
+	Query  string `query:"query" maxLength:"60"`
+	Offset int    `query:"offset" minimum:"0"`
+}
+type ScreenOutput struct{ Body app.ScreenPage }
+
 func registerSecurities(api huma.API, d Deps) {
+	huma.Register(api, huma.Operation{
+		OperationID: "screenSecurities", Method: http.MethodGet, Path: "/api/v1/screener",
+		Summary: "Screen up to eight listings after offset using each market's finished closes", Tags: []string{"watchlist"},
+	}, func(ctx context.Context, in *screenInput) (*ScreenOutput, error) {
+		v, err := d.Securities.Screen(ctx, d.Charts, in.Market, in.Kind, in.Query, in.Offset)
+		if err != nil {
+			return nil, problem(ctx, err)
+		}
+		return &ScreenOutput{Body: v}, nil
+	})
 	// Every call answers with the whole list, so a client never has to merge.
 	list := func(ctx context.Context, err error) (*WatchlistOutput, error) {
 		if err != nil {

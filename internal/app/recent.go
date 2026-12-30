@@ -26,8 +26,9 @@ type RecentView struct {
 }
 
 type recentCloses struct {
-	mu   sync.Mutex
-	kept map[classify.Key]keptCloses
+	mu        sync.Mutex
+	kept      map[classify.Key]keptCloses
+	nextSweep time.Time
 }
 
 type keptCloses struct {
@@ -43,14 +44,17 @@ func (c *Charts) Recent(ctx context.Context, m domain.Market, code string) (Rece
 	}
 	k, at := classify.KeyOf(m, code), c.now().UTC()
 	c.recent.mu.Lock()
-	for key, v := range c.recent.kept {
-		if at.Sub(v.at) >= recentAge {
-			delete(c.recent.kept, key)
+	if !at.Before(c.recent.nextSweep) {
+		c.recent.nextSweep = at.Add(recentAge)
+		for key, v := range c.recent.kept {
+			if at.Sub(v.at) >= recentAge {
+				delete(c.recent.kept, key)
+			}
 		}
 	}
 	kept, ok := c.recent.kept[k]
 	c.recent.mu.Unlock()
-	if ok {
+	if ok && at.Sub(kept.at) < recentAge {
 		return kept.view, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, captureTimeout)

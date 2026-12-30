@@ -21,7 +21,7 @@ type StrategyCard struct {
 }
 
 type Instrument struct {
-	Asset  BacktestAsset `json:"asset" enum:"us_stock,exus_stock,us_bond,us_bill"`
+	Asset  BacktestAsset `json:"asset" enum:"us_stock,exus_stock,us_bond,us_bill,kr_asset"`
 	Market Market        `json:"market" enum:"KR,US"`
 	Code   string        `json:"code"`
 	Name   string        `json:"name"`

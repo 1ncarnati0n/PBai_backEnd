@@ -42,11 +42,23 @@ type RebalancePlan struct {
 	CapAfter       *RiskCap         `json:"capAfter,omitempty" doc:"Recomputed after fees when the risk cap is known"`
 }
 
+type RebalanceInput struct {
+	Deposit     decimal.Decimal
+	OnlyDeposit bool
+	Target      string
+	Candidate   HoldingMetric
+}
+
 // SimulateRebalance pools cash at the snapshot FX rate. Sell excess first,
-// then fund deficits in target order. Only existing holdings are eligible.
+// then fund deficits in target order. An optional candidate can only be bought.
 // Units use marked value per share so a full sale removes exactly that value.
-func SimulateRebalance(a Analytics, groups Underlyings, targets domain.Targets, costs domain.TradingCosts, cap *RiskCap, principles domain.Principles) RebalancePlan {
-	cash := *a.TotalCashKRW
+func SimulateRebalance(a Analytics, groups Underlyings, targets domain.Targets, costs domain.TradingCosts, cap *RiskCap, principles domain.Principles, input RebalanceInput) RebalancePlan {
+	cash := a.TotalCashKRW.Add(input.Deposit)
+	a.TotalKRW = a.TotalKRW.Add(input.Deposit)
+	if cap != nil && input.Deposit.IsPositive() {
+		updated := ComputeRiskCap(principles, cap.AssetsKRW.Add(input.Deposit), cap.RiskyKRW)
+		cap = &updated
+	}
 	p := RebalancePlan{
 		Trades: []RebalanceTrade{}, CashBeforeKRW: cash, CashAfterKRW: cash,
 		TotalBeforeKRW: a.TotalKRW, TotalAfterKRW: a.TotalKRW, CapAfter: cap,
@@ -78,6 +90,17 @@ func SimulateRebalance(a Analytics, groups Underlyings, targets domain.Targets, 
 	}
 	one := decimal.NewFromInt(1)
 	for _, side := range []string{"sell", "buy"} {
+		if side == "sell" && input.OnlyDeposit {
+			continue
+		}
+		if side == "buy" {
+			if input.OnlyDeposit {
+				reserve = decimal.Max(reserve, *a.TotalCashKRW)
+			}
+			if input.Target != "" {
+				holdings[input.Target] = []HoldingMetric{input.Candidate}
+			}
+		}
 		for i, l := range lines {
 			if l.ID == domain.TargetCash {
 				continue

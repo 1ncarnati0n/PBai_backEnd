@@ -46,3 +46,21 @@ func TestLongOnlyMinimumVariance(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+func TestDomesticCosts(t *testing.T) {
+	m := Market{Dates: []string{"2025-01-01", "2026-01-01"}, Assets: map[domain.BacktestAsset]AssetHistory{domain.KRAsset: {Level: []float64{1, 1}}}}
+	r := Rules{Weights: map[domain.BacktestAsset]float64{domain.KRAsset: 1}}
+	c := Costs{KoreaYield: .04, KoreaIncomeTax: .25, KoreaSellTax: .01, Fees: map[domain.BacktestAsset]float64{domain.KRAsset: .002}}
+	gross := m.Simulate(r, c.Untaxed(), false, 0, 1)
+	net := m.Simulate(r, c, false, 0, 1)
+	if gross.End <= 1.037 || gross.End >= 1.039 || net.End <= 1.017 || net.End >= 1.019 {
+		t.Fatal(gross.End, net.End)
+	}
+	paper, err := NewPaper(r, m.Dates, map[domain.BacktestAsset][]float64{domain.KRAsset: {1, 1}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mark := paper.ValuesWithCosts(c)[1]; math.Abs(mark*.99-net.End) > 1e-10 {
+		t.Fatal("paper marks must not charge a liquidation tax", mark, net.End)
+	}
+}

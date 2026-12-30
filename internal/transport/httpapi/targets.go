@@ -37,9 +37,10 @@ type contributionInput struct {
 type rebalanceInput struct {
 	Account string `path:"account" maxLength:"64"`
 	Body    struct {
-		SnapshotID string              `json:"snapshotId" minLength:"1" maxLength:"100"`
-		Version    int64               `json:"version" minimum:"0"`
-		Costs      domain.TradingCosts `json:"costs"`
+		SnapshotID string                `json:"snapshotId" minLength:"1" maxLength:"100"`
+		Version    int64                 `json:"version" minimum:"0"`
+		Scenario   app.RebalanceScenario `json:"scenario,omitempty"`
+		Costs      domain.TradingCosts   `json:"costs"`
 	}
 }
 type RebalanceOutput struct{ Body app.RebalanceView }
@@ -49,7 +50,7 @@ func registerTargets(api huma.API, d Deps) {
 		OperationID: "previewRebalance", Method: http.MethodPost, Path: "/api/v1/accounts/{account}/targets/preview",
 		Summary: "Preview whole-share changes at marked prices. No orders or writes. 409 if the snapshot or targets changed", Tags: []string{"targets"},
 	}, func(ctx context.Context, in *rebalanceInput) (*RebalanceOutput, error) {
-		v, err := d.Targets.Preview(ctx, in.Account, in.Body.SnapshotID, in.Body.Version, in.Body.Costs)
+		v, err := d.Targets.Preview(ctx, in.Account, in.Body.SnapshotID, in.Body.Version, in.Body.Costs, in.Body.Scenario)
 		if err != nil {
 			return nil, problem(ctx, err)
 		}

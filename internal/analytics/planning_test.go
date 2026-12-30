@@ -44,7 +44,7 @@ func TestRebalanceReconcilesAndHonorsConstraints(t *testing.T) {
 	a := Analytics{TotalKRW: d("1000"), TotalCashKRW: ptr(d("100")), Holdings: []HoldingMetric{h("A", "80"), h("B", "10")}}
 	targets := domain.Targets{Lines: []domain.TargetLine{{ID: "KR:A", Pct: d("30")}, {ID: "KR:B", Pct: d("60")}, {ID: "cash", Pct: d("10")}}}
 	costs := domain.TradingCosts{FeePct: d("1"), SellTaxPct: d("2")}
-	p := SimulateRebalance(a, GroupByUnderlying(a, nil), targets, costs, nil, domain.Principles{})
+	p := SimulateRebalance(a, GroupByUnderlying(a, nil), targets, costs, nil, domain.Principles{}, RebalanceInput{})
 	if len(p.Trades) != 2 || p.Trades[0].Side != "sell" || p.Trades[1].Side != "buy" {
 		t.Fatal(p)
 	}
@@ -57,14 +57,21 @@ func TestRebalanceReconcilesAndHonorsConstraints(t *testing.T) {
 	eq(t, "original", *a.TotalCashKRW, "100")
 	rules := domain.Principles{MonthlyEssentialKRW: ptr(d("0")), NearTermGoalsKRW: ptr(d("500"))}
 	cap := ComputeRiskCap(rules, a.TotalKRW, d("900"))
-	p = SimulateRebalance(a, GroupByUnderlying(a, nil), targets, costs, &cap, rules)
+	p = SimulateRebalance(a, GroupByUnderlying(a, nil), targets, costs, &cap, rules, RebalanceInput{})
 	if p.CapAfter.Over || len(p.Trades) != 2 || p.CashAfterKRW.LessThan(d("500")) {
 		t.Fatal(p)
 	}
 	eq(t, "unchanged cap", cap.RiskyKRW, "900")
+	p = SimulateRebalance(a, GroupByUnderlying(a, nil), targets, costs, &cap, rules, RebalanceInput{Deposit: d("600"), OnlyDeposit: true})
+	if len(p.Trades) != 1 || p.Trades[0].Side != "buy" || p.CapAfter.Over {
+		t.Fatal(p)
+	}
+	eq(t, "added cash", p.CashBeforeKRW, "700")
+	eq(t, "cap after deposit and fees", p.CapAfter.AssetsKRW, "1598.1")
+	eq(t, "original cash", *a.TotalCashKRW, "100")
 	for _, factor := range []*decimal.Decimal{nil, ptr(d("-1")), ptr(d("2"))} {
 		a.Holdings[1].Leverage = factor
-		p = SimulateRebalance(a, GroupByUnderlying(a, nil), targets, costs, nil, domain.Principles{})
+		p = SimulateRebalance(a, GroupByUnderlying(a, nil), targets, costs, nil, domain.Principles{}, RebalanceInput{})
 		if len(p.Trades) != 1 || p.Lines[1].Note == "" {
 			t.Fatal(p)
 		}
