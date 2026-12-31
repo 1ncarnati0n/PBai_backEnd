@@ -47,7 +47,7 @@ cp .env.example .env                      # PBAI_API_TOKEN 채우기
 cd ../PBai_front && pnpm install && pnpm exec playwright install chromium && pnpm verify
 ```
 
-- **필요한 도구:** Go 1.27, sqlc 1.31, goose 3.30, Node 22 이상, pnpm 10, GNU make.
+- **필요한 도구:** Go 1.27, sqlc 1.31, goose 3.30, pnpm 10.14 이상과 그것을 띄울 Node 22 이상, GNU make. 프론트의 Node 26은 `pnpm install`이 받는다.
   - Mac은 `brew install go sqlc goose pnpm`으로 설치한다.
   - WSL 설치 절차는 백엔드 README에 있다.
 - **WSL(Ubuntu 24.04)에서도 2026-12-20에 `make verify`와 `pnpm verify`(e2e 포함)를 통과했다.** sudo가 없으면 Go를 홈 아래(예: `~/.local/go`)에 풀고 PATH에 넣는다. Playwright 시스템 라이브러리는 따로 설치하지 않아도 됐다.
@@ -121,6 +121,13 @@ cd ../PBai_front && pnpm install && pnpm exec playwright install chromium && pnp
 | lightweight-charts | 차트를 붙일 때 NOTICE 문구와 `attributionLogo`를 반드시 표시한다(라이선스 조건) |
 
 ## 6. 다음 할 일
+
+### 2026-12-31 프론트의 Node 26
+
+- **결정:** 프론트를 Node 22에서 26으로 올렸다. 지원이 22는 2027-04-30에, 26은 2029-04-30에 끝난다. 버전은 `package.json`의 `devEngines`와 잠금 파일에 묶고 pnpm이 받는다. `.nvmrc`만 두면 폴더별 자동 전환이 없는 컴퓨터에서 말없이 옛 Node로 돌기 때문이다.
+- **받은 뒤 `pnpm install`을 한 번 돌린다.** 그 전에는 셸의 Node로 돈다.
+- **Bun과 Deno는 검토하고 바꾸지 않았다.** Mac에서 Bun 1.5와 Deno 2.9로도 검사, 단위 시험, 빌드, e2e 42개를 모두 통과했다. 그러나 Node는 개발할 때만 쓰여 앱은 빨라지지 않는다. 전체 검증 67초 가운데 58초인 e2e는 어느 쪽이나 같고, Bun으로 줄어드는 것은 3초쯤이다. Playwright의 공식 요구 사항은 Node 22 · 24 · 26이다. Bun은 1.65부터 되지만 감시 모드와 실패 기록의 콘솔 출력이 빠진다. 다시 본다면 Deno보다 Bun이다.
+- 검증을 빠르게 하려면 e2e를 나누는 편이 낫다. 지금은 42개가 DB 하나를 같이 쓰고, 뒤 시험이 앞 시험의 결과를 쓴다.
 
 ### 2026-12-31 실제 AI 확인
 

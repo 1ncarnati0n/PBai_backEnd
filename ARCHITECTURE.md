@@ -261,7 +261,7 @@ PBai_front/                  SvelteKit SPA (pnpm)
 ## 8. 개발 환경
 
 - **Mac에서 먼저 시작하고, 이어서 WSL에서 동시에 개발한다.** 두 저장소를 같은 부모 폴더에 나란히 클론한다(`PBai_backEnd/`, `PBai_front/`). 프론트의 계약 복사와 e2e가 이 배치를 가정한다.
-- 필요한 도구: Go 1.27, sqlc, goose, Node 22 이상과 pnpm.
+- 필요한 도구: Go 1.27, sqlc, goose, pnpm 10.14 이상과 그것을 띄울 Node 22 이상. 프론트의 Node 26은 `pnpm install`이 받는다.
 - Mac은 Homebrew로 설치한다. WSL 설치 절차는 README에 적는다.
 - 개발할 때도 Vite proxy를 쓰지 않는다. :5173에서 :8780으로 교차 출처 요청을 보내 실제 배포와 같은 조건으로 확인한다.
 
