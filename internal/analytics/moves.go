@@ -42,6 +42,7 @@ func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, closeOn func
 	}
 	have := map[classify.Key]decimal.Decimal{} // by the record, up to the row
 	open := map[classify.Key][]lot{}           // moved one way and not back yet
+	spent := map[classify.Key]string{}         // payments up to this day are for shares that came in
 	instead := map[int][]domain.Transaction{}  // what replaces a row; none when it goes
 
 	// as is a move written as another kind of row. Its fee is left out: the
@@ -72,14 +73,19 @@ func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, closeOn func
 		instead[i] = []domain.Transaction{as(i, trade, qty, worth), as(i, cash, qty, worth)}
 		valued = append(valued, *rows[i].At)
 	}
-	// Less than half of what the shares are worth is a fee, not their price.
+	// The price of new shares is near what they trade for: less than half is a
+	// fee, more than twice is for more shares than these.
 	bought := func(t domain.Transaction) bool {
-		paid := paidFor(rows, t)
+		paid := paidFor(rows, t, spent[securityKey(t)])
 		if !paid.IsPositive() {
 			return false
 		}
-		price := closeOn(t)
-		return price != nil && paid.Add(paid).GreaterThanOrEqual(price.Mul(*t.Quantity))
+		price, two := closeOn(t), decimal.NewFromInt(2)
+		if price == nil {
+			return false
+		}
+		worth := price.Mul(*t.Quantity)
+		return paid.Mul(two).GreaterThanOrEqual(worth) && paid.LessThanOrEqual(worth.Mul(two))
 	}
 
 	for _, i := range oldestFirst(rows) {
@@ -116,6 +122,7 @@ func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, closeOn func
 			open[k] = lots[:last]
 		case bought(t):
 			free(i, domain.TxBuy, q) // the payment is its cost
+			spent[k] = t.Date
 		case last < 0:
 			elsewhere(i)
 		default: // a part of it back, the oldest first; with more than went, the row stays unknown
@@ -208,12 +215,12 @@ func nearestRate(rows []domain.Transaction, to domain.Transaction) (rate *decima
 }
 
 // paidFor is the cash that left the account for a share in the weeks before it
-// came in, less what was given back. A tax is not a payment.
-func paidFor(rows []domain.Transaction, in domain.Transaction) (paid decimal.Decimal) {
+// came in and after a day, less what was given back. A tax is not a payment.
+func paidFor(rows []domain.Transaction, in domain.Transaction, after string) (paid decimal.Decimal) {
 	day, _ := time.Parse(time.DateOnly, in.Date)
 	from := day.AddDate(0, 0, -paidWithin).Format(time.DateOnly)
 	for _, t := range rows {
-		if !t.Settled || t.AssetClass != "STOCK" || t.Date < from || t.Date > in.Date || securityKey(t) != securityKey(in) {
+		if !t.Settled || t.AssetClass != "STOCK" || t.Date < from || t.Date <= after || t.Date > in.Date || securityKey(t) != securityKey(in) {
 			continue
 		}
 		switch t.Type {

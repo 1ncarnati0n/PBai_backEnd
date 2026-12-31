@@ -112,6 +112,7 @@ func TestMovesThatStayUnknown(t *testing.T) {
 	first := kr(buy, "2025-01-02", "70")
 	gift := moveRow(in, "2025-03-03", "GIFT", "1", "", "?")
 	gift.Commission = d("0.5")
+	pay := moveRow(domain.TxWithdrawal, "2025-03-01", "000001", "", "90", "")
 	for name, c := range map[string]struct {
 		rows            []domain.Transaction // oldest first
 		held            string
@@ -128,6 +129,8 @@ func TestMovesThatStayUnknown(t *testing.T) {
 		"a split over two days":          {[]domain.Transaction{first, kr(out, "2025-03-03", "70"), kr(in, "2025-03-04", "210")}, "210", 1, 0, "0"},
 		"a merger over two days":         {[]domain.Transaction{first, kr(out, "2025-03-03", "70"), kr(in, "2025-03-04", "7")}, "7", 1, 0, "0"},
 		"a fee is not a payment":         {[]domain.Transaction{first, moveRow(domain.TxWithdrawal, "2025-03-01", "000001", "", "49", ""), kr(in, "2025-03-03", "10")}, "80", 0, 1, "100"},
+		"a gift after the new shares":    {[]domain.Transaction{first, pay, kr(in, "2025-03-20", "10"), kr(in, "2025-03-25", "8")}, "88", 0, 1, "80"},
+		"a gift before the new shares":   {[]domain.Transaction{first, pay, kr(in, "2025-03-10", "2"), kr(in, "2025-03-20", "10")}, "82", 0, 1, "20"},
 		"no price":                       {[]domain.Transaction{first, kr(in, "2025-12-30", "10")}, "80", 1, 0, "0"},
 		"dollars, but no rate near by":   {[]domain.Transaction{moveRow(domain.TxDividend, "2025-01-02", "GIFT", "", "1", "1000"), gift}, "0", 1, 0, "0"},
 		"rights that are still not used": {[]domain.Transaction{first, moveRow(in, "2025-03-03", "KRA000000001", "5", "", "")}, "70", 1, 0, "0"},
