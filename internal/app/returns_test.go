@@ -182,6 +182,16 @@ func TestReturnsWithMovedShares(t *testing.T) {
 		t.Errorf("%d reads, %d closes", r.reads, r.closes)
 	}
 
+	// Lent, and as many booked after the snapshot, which does not show them yet.
+	s, _, id = returnsAt(t, m, func(rows []domain.Transaction) []domain.Transaction {
+		bought, at := move(domain.TxBuy, "2026-12-24", 5), time.Date(2026, 12, 24, 3, 30, 0, 0, time.UTC)
+		bought.At, bought.Net = &at, won(1)
+		return append([]domain.Transaction{bought, move(domain.TxSecurityOut, "2026-12-01", 5)}, rows...)
+	})
+	if v, err = s.Since(ctx, id, ""); err != nil || v.Decision.State != Allowed || v.GainKRW.String() != "4209440" || v.Breakdown.Unmatched != 0 {
+		t.Errorf("bought after the snapshot: %+v, %v", v, err)
+	}
+
 	s, _, id = returnsAt(t, m, add(move(domain.TxSecurityIn, "2026-12-01", 5)))
 	s.ledger.provider.(*recorded).noClose = true
 	if v, err = s.Since(ctx, id, ""); err != nil || v.Decision.State != Withheld || !strings.Contains(v.Decision.Reason, "들어오거나 나간 주식") {

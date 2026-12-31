@@ -77,7 +77,8 @@ func TestMovesAddUp(t *testing.T) {
 	total := d("10738800")
 	account := Analytics{Holdings: []HoldingMetric{held(domain.MarketUS, "SPLT", "25", "1200000"), held(domain.MarketKR, "000001", "120", "1320000"), held(domain.MarketUS, "GIFT", "2", "144000")}}
 	closes := map[string]string{"0000012025-05-10": "10000", "GIFT2025-07-01": "50", "SPLT2025-08-01": "30"}
-	booked, valued := BookMoves(rows, account.Holdings, func(t domain.Transaction) *decimal.Decimal {
+	end := time.Date(2025, 12, 24, 0, 0, 0, 0, time.UTC)
+	booked, valued := BookMoves(rows, account.Holdings, end, func(t domain.Transaction) *decimal.Decimal {
 		v, ok := closes[t.Code+t.Date]
 		if !ok {
 			return nil
@@ -85,7 +86,6 @@ func TestMovesAddUp(t *testing.T) {
 		return ptr(d(v))
 	})
 
-	end := time.Date(2025, 12, 24, 0, 0, 0, 0, time.UTC)
 	l := ComputeLedger(booked, end)
 	eq(t, "paid in", l.Total.PaidInKRW, "10110000") // the gift: 2 at 50 dollars of 1,100
 	eq(t, "withdrawn", l.Total.WithdrawnKRW, "165000")
@@ -112,6 +112,12 @@ func TestMovesThatStayUnknown(t *testing.T) {
 	first := kr(buy, "2025-01-02", "70")
 	gift := moveRow(in, "2025-03-03", "GIFT", "1", "", "?")
 	gift.Commission = d("0.5")
+	late := func(kind domain.TransactionType, qty string) domain.Transaction { // not settled yet
+		x := kr(kind, "2025-12-24", qty)
+		x.Settled, x.At, x.Net = false, nil, ptr(d("1"))
+		return x
+	}
+	settled := kr(buy, "2025-12-26", "30") // booked after the holdings were read
 	pay := moveRow(domain.TxWithdrawal, "2025-03-01", "000001", "", "90", "")
 	for name, c := range map[string]struct {
 		rows            []domain.Transaction // oldest first
@@ -123,6 +129,10 @@ func TestMovesThatStayUnknown(t *testing.T) {
 		"a part back as more is lent":    {[]domain.Transaction{first, kr(out, "2025-02-03", "30"), kr(out, "2025-03-03", "10"), kr(in, "2025-03-03", "20")}, "70", 0, 0, "0"},
 		"back as all the rest is lent":   {[]domain.Transaction{first, kr(out, "2025-02-03", "30"), kr(out, "2025-03-03", "40"), kr(in, "2025-03-03", "30")}, "70", 0, 0, "0"},
 		"sent away":                      {[]domain.Transaction{first, kr(out, "2025-02-03", "30")}, "40", 0, 1, "-300"},
+		"lent, as many bought later":     {[]domain.Transaction{first, kr(out, "2025-02-03", "30"), late(buy, "30")}, "70", 0, 0, "0"},
+		"lent, a trade shows, one not":   {[]domain.Transaction{first, kr(out, "2025-02-03", "30"), late(domain.TxSell, "20"), late(buy, "5")}, "50", 0, 0, "0"},
+		"lent, bought later and settled": {[]domain.Transaction{first, kr(out, "2025-02-03", "30"), settled}, "70", 0, 0, "0"},
+		"sent away, sold later":          {[]domain.Transaction{first, kr(out, "2025-02-03", "30"), late(domain.TxSell, "7")}, "40", 0, 1, "-300"},
 		"neither, by what is held":       {[]domain.Transaction{first, kr(out, "2025-02-03", "30")}, "55", 1, 0, "0"},
 		"given back, then a merger":      {[]domain.Transaction{first, kr(out, "2025-02-03", "1"), kr(in, "2025-03-03", "1"), kr(out, "2025-03-03", "70"), kr(in, "2025-03-03", "7")}, "7", 0, 0, "0"},
 		"a split listed the wrong way":   {[]domain.Transaction{first, kr(in, "2025-03-03", "210"), kr(out, "2025-03-03", "70")}, "210", 0, 0, "0"},
@@ -136,7 +146,7 @@ func TestMovesThatStayUnknown(t *testing.T) {
 		"rights that are still not used": {[]domain.Transaction{first, moveRow(in, "2025-03-03", "KRA000000001", "5", "", "")}, "70", 1, 0, "0"},
 	} {
 		slices.Reverse(c.rows)
-		booked, valued := BookMoves(c.rows, []HoldingMetric{held(domain.MarketKR, "000001", c.held, "0")}, func(t domain.Transaction) *decimal.Decimal {
+		booked, valued := BookMoves(c.rows, []HoldingMetric{held(domain.MarketKR, "000001", c.held, "0")}, time.Date(2025, 12, 25, 0, 0, 0, 0, time.UTC), func(t domain.Transaction) *decimal.Decimal {
 			if t.Code == "" || t.Date > "2025-12-01" {
 				return nil
 			}
@@ -158,8 +168,8 @@ func TestSplitBetweenSnapshots(t *testing.T) {
 		moveRow(domain.TxSecurityOut, "2025-03-03", "000001", "10", "", ""),
 		moveRow(domain.TxBuy, "2025-01-02", "000001", "10", "1000", ""),
 	}
-	booked, _ := BookMoves(rows, []HoldingMetric{held(domain.MarketKR, "000001", "30", "0")}, func(domain.Transaction) *decimal.Decimal { return nil })
 	from, to := time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC), time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)
+	booked, _ := BookMoves(rows, []HoldingMetric{held(domain.MarketKR, "000001", "30", "0")}, to, func(domain.Transaction) *decimal.Decimal { return nil })
 	s, _, unknown := SplitRest(booked, from, to, d("500"))
 	s.Attribute(booked, from, to, d("1200"), []HoldingChange{{Market: domain.MarketKR, Code: "000001", Status: "restated", FromQuantity: d("10"), ToQuantity: d("30")}})
 	if unknown+s.Unmatched != 0 || !s.RestKRW.IsZero() || s.TradePriceKRW.String() != "500" {

@@ -34,16 +34,18 @@ func securityKey(t domain.Transaction) classify.Key {
 //     that day's close
 //
 // A move that fits none, or has no price, stays as it is and counts as unknown.
+// asOf is the time of the holdings, which can be older than the last rows.
 // valued has the booking time of each move that rests on a close.
-func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, closeOn func(domain.Transaction) *decimal.Decimal) (booked []domain.Transaction, valued []time.Time) {
+func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, asOf time.Time, closeOn func(domain.Transaction) *decimal.Decimal) (booked []domain.Transaction, valued []time.Time) {
 	type lot struct {
 		row int
 		qty decimal.Decimal
 	}
-	have := map[classify.Key]decimal.Decimal{} // by the record, up to the row
-	open := map[classify.Key][]lot{}           // moved one way and not back yet
-	spent := map[classify.Key]string{}         // payments up to this day are for shares that came in
-	instead := map[int][]domain.Transaction{}  // what replaces a row; none when it goes
+	have := map[classify.Key]decimal.Decimal{}   // by the record, up to the row
+	late := map[classify.Key][]decimal.Decimal{} // trades the holdings may not show yet
+	open := map[classify.Key][]lot{}             // moved one way and not back yet
+	spent := map[classify.Key]string{}           // payments up to this day are for shares that came in
+	instead := map[int][]domain.Transaction{}    // what replaces a row; none when it goes
 
 	// as is a move written as another kind of row. Its fee is left out: the
 	// account's cash only adds up without it.
@@ -101,6 +103,9 @@ func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, closeOn func
 		} else if t.Type == domain.TxSecurityOut || t.Type == domain.TxSell {
 			have[k] = before.Sub(q)
 		}
+		if (t.Type == domain.TxBuy || t.Type == domain.TxSell) && (t.At == nil || t.At.After(asOf)) {
+			late[k] = append(late[k], have[k].Sub(before))
+		}
 		if !in && t.Type != domain.TxSecurityOut || !t.Settled || t.Cancelled {
 			continue
 		}
@@ -145,16 +150,27 @@ func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, closeOn func
 		k := classify.KeyOf(h.Market, h.Code)
 		held[k] = held[k].Add(h.Quantity)
 	}
+	// more says whether that many are held beyond what the record leaves, with
+	// all the late trades counted or without the last few.
+	more := func(k classify.Key, want decimal.Decimal) bool {
+		x := held[k].Sub(have[k])
+		for _, q := range slices.Backward(late[k]) {
+			if x.Equal(want) {
+				return true
+			}
+			x = x.Add(q)
+		}
+		return x.Equal(want)
+	}
 	for k, lots := range open {
 		out := decimal.Zero
 		for _, l := range lots {
 			out = out.Add(l.qty)
 		}
-		more := held[k].Sub(have[k]) // held beyond what the record leaves
 		for _, l := range lots {
-			if more.Equal(out) {
+			if more(k, out) {
 				instead[l.row] = nil
-			} else if more.IsZero() && l.qty.Equal(*rows[l.row].Quantity) {
+			} else if more(k, decimal.Zero) && l.qty.Equal(*rows[l.row].Quantity) {
 				elsewhere(l.row)
 			}
 		}

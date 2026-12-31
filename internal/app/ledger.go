@@ -222,7 +222,7 @@ func (s *Ledger) record(ctx context.Context, acc domain.Account, snap PortfolioV
 			slog.WarnContext(ctx, "no commission rates", "err", err)
 			fees = nil
 		}
-		booked, valued := analytics.BookMoves(rows, snap.Holdings, func(t domain.Transaction) *decimal.Decimal { return s.closeOn(ctx, t) })
+		booked, valued := analytics.BookMoves(rows, snap.Holdings, snap.AsOf, func(t domain.Transaction) *decimal.Decimal { return s.closeOn(ctx, t) })
 		r := record{snapshotID: snap.SnapshotID, listed: rows, rows: booked, valued: valued, truncated: truncated, fees: append([]domain.Commission{}, fees...), at: at}
 		s.mu.Lock()
 		s.last[acc.ID] = r
