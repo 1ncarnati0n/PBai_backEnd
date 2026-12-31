@@ -9,7 +9,7 @@
 | [PBai_backEnd](https://github.com/1ncarnati0n/PBai_backEnd) | Go API. 계좌 읽기(모의 · 토스), 분석, 일봉, 관심종목, 자동 기록 | `make verify` |
 | [PBai_front](https://github.com/1ncarnati0n/PBai_front) | Svelte SPA. 오늘의 점검을 포함한 작업공간과 패널 11개 | `pnpm verify` |
 
-- **브랜치:** `main` ← `stage`(개발 종합) ← 개발 브랜치(`feat/...` · `fix/...`). 2026-12-26에 `rev`를 `stage`로 바꿨다(사용자 결정). 아래 기록의 `rev`는 지금의 `stage`다. 작업은 `stage`로 올리고, `main`에는 사용자가 요청할 때 올린다. 2026-12-23에 두 저장소의 `rev`를 `main`에 올렸다.
+- **브랜치:** `main` ← `stage` 둘만 쓴다(사용자 결정, 2026-12-31). 개발 브랜치와 PR 없이 `stage`에 바로 올려 확인하고, `main`에는 사용자가 요청할 때 올린다. 아래 기록의 `rev`는 지금의 `stage`다(2026-12-26에 이름을 바꿨다).
 - **동작하는 기능** (자세한 결정은 §6의 날짜별 항목):
   - 오늘의 점검은 새 작업공간에서 처음 열린다. 저장된 배치는 유지하며 홈 아이콘으로 연다. 차트에서 작성한 판단 노트는 계좌 기록과 일봉 묶음 ID를 보존한다. 검토 완료는 시각만 덧붙인다.
   - 스키마 22에서 자동 기록의 최종 실행 결과를 저장하기 시작했다. 최근 60건 중 가장 오래된 실행 이후 어제까지 최대 30일간 한국 날짜로 기록이 없는 날을 표시한다. 자동 기록을 끈 기간은 별도로 구분하지 않는다.
@@ -101,7 +101,7 @@ cd ../PBai_front && pnpm install && pnpm exec playwright install chromium && pnp
   - 허용 IP를 등록해야 하고, 등록하지 않은 IP는 403을 받는다.
   - 개발은 MOCK으로 한다.
 - **기존 데이터를 지우거나 덮어쓰지 않는다.** 원래 Mac의 `data/pbai.db`와 `data/memory/`는 Rust 시절 사용자 데이터다. 옮기는 일은 나중 단계에서 원본을 보존한 채 한다.
-- 커밋과 push는 사용자가 요청할 때만 한다.
+- 작업은 검증을 통과한 뒤 `stage`에 push한다. `main`에는 사용자가 요청할 때만 올린다.
 - 모델 기본값은 `claude-opus-5-5`, 적응형 thinking, effort는 명시한다. Claude만 쓰고 GPT 서브에이전트는 옮기지 않는다.
 
 ## 5. 뼈대를 만들며 알게 된 것 (함정)
