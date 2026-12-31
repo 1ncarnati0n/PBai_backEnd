@@ -12,11 +12,11 @@ PBai의 Go API 서버다. 프론트는 별도 저장소 [PBai_front](https://git
 
 ## 브랜치 (2026-12-31 결정)
 
-작업 브랜치 → `stage` → `main`. 실계좌(LIVE)에는 `stage`와 `main`만 연결하고, 작업 브랜치는 모의 자료(MOCK)로만 돈다. 혼자 개발하므로 PR은 만들지 않는다. 두 저장소가 같다.
+작업 브랜치 → `stage` → `main`. 실계좌(LIVE)와 유료 AI는 `main`에서만 쓰고, `stage`와 작업 브랜치는 모의 자료(MOCK)와 지어낸 AI 답으로만 돈다. 혼자 개발하므로 PR은 만들지 않는다. 두 저장소가 같다. `make dev`는 `main`이 아니면 `.env`가 `live`여도 MOCK으로 띄운다.
 
-- **작업 브랜치:** `stage`에서 따서 고치고 커밋한다(이름은 자유). `make dev`는 여기서 `.env`가 `live`여도 MOCK으로 띄운다. `make verify`를 통과하면 `git merge --ff-only`로 `stage`에 합쳐 push하고 브랜치를 지운다. 사용자가 `stage`를 띄워 보고 있으면 그 폴더의 브랜치를 바꾸지 말고 `git worktree`로 따로 연다.
-- **`stage`:** 사용자가 실계좌로 보며 검토하는 버전이다. 여기서 바로 고치지 않는다.
-- **`main`:** 믿고 쓰는 버전이다. 사용자가 올리자고 할 때만 `git merge --ff-only stage`로 올린다. 여기서 바로 고치지 않는다.
+- **작업 브랜치:** `stage`에서 따서 고치고 커밋한다(이름은 자유). `make verify`를 통과하면 `git merge --ff-only`로 `stage`에 합쳐 push하고 브랜치를 지운다. 사용자가 `stage`를 띄워 보고 있으면 그 폴더의 브랜치를 바꾸지 말고 `git worktree`로 따로 연다.
+- **`stage`:** 사용자가 모의 자료로 보며 검토하는 버전이다. 여기서 바로 고치지 않는다.
+- **`main`:** 실계좌와 실제 AI로 믿고 쓰는 버전이다. 사용자가 올리자고 할 때만 `git merge --ff-only stage`로 올린다. 여기서 바로 고치지 않는다.
 - **급한 버그:** 같은 길로 고친다.
-- **실계좌 DB:** `stage`와 `main`이 `data/live/pbai.db`를 같이 쓴다. DB 구조를 바꾼 `stage`를 한 번 켜면 옛 `main`은 그 DB를 열지 못하므로, 그런 변경은 합치기 전에 사용자에게 알린다.
+- **실계좌 DB:** `main`만 `data/live/pbai.db`를 쓴다. DB 구조를 바꾼 `main`을 한 번 켜면 옛 코드는 그 DB를 열지 못하므로, 그런 변경은 `main`에 올리기 전에 사용자에게 알린다.
 - **API가 바뀔 때:** PBai_front와 짝으로 올린다. 필드를 더할 때는 백엔드를 먼저, 지우거나 이름을 바꿀 때는 프론트를 먼저 올린다. `main`에도 같은 때에 올린다.

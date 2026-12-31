@@ -43,7 +43,7 @@ func TestOpenMigratesAndSetsPragmas(t *testing.T) {
 	}
 }
 
-// main and stage share the live database: older code must not write to what newer code has changed.
+// Branches share a database: older code must not write to what newer code has changed.
 func TestOpenRefusesANewerSchema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "pbai.db")

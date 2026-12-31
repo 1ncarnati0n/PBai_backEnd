@@ -85,7 +85,7 @@ func migrate(ctx context.Context, db *sql.DB) (int64, error) {
 		return 0, fmt.Errorf("schema version: %w", err)
 	}
 	known := p.ListSources()
-	if newest := known[len(known)-1].Version; has > newest { // main, after stage moved the shared live database on
+	if newest := known[len(known)-1].Version; has > newest { // older code, after newer code moved this database on
 		return 0, fmt.Errorf("the database has schema %d but this code only knows %d: run the newer branch, or put back a copy from before", has, newest)
 	}
 	if _, err := p.Up(ctx); err != nil {
