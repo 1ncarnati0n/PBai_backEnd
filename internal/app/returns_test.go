@@ -78,7 +78,7 @@ func TestReturnsAreWithheld(t *testing.T) {
 		breaks func(*mock.Provider)
 		change func([]domain.Transaction) []domain.Transaction
 	}{
-		"USD": {func(p *mock.Provider) { p.CashFails = map[domain.Currency]bool{domain.USD: true} }, nil},
+		"달러 매수 가능 금액": {func(p *mock.Provider) { p.CashFails = map[domain.Currency]bool{domain.USD: true} }, nil},
 		"들어오거나 나간 주식": {nil, func(rows []domain.Transaction) []domain.Transaction {
 			x := rows[len(rows)-1]
 			x.Type, x.Net = domain.TxSecurityIn, nil

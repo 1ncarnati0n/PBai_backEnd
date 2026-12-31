@@ -76,7 +76,7 @@ func (s *Risk) Get(ctx context.Context, accountID string) (RiskView, error) {
 	}
 	risk, ok := analytics.ComputeRisk(points, analytics.Flows(r.rows, last, korea))
 	if !ok {
-		return withhold("입출금이 기록된 총평가와 맞지 않아 계산할 수 없습니다")
+		return withhold("입출금이 기록된 총자산과 맞지 않아 계산할 수 없습니다")
 	}
 	v.Risk, v.Decision = &risk, Decision{State: Allowed}
 	v.Decision.estimate(r.valuedIn(first, last))

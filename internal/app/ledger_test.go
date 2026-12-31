@@ -55,7 +55,7 @@ func TestLedgerGain(t *testing.T) {
 	}{
 		// 38,883,100 now, 34,673,660 put in.
 		"whole":        {nil, nil, Allowed, "4209440", ""},
-		"missing cash": {func(p *mock.Provider) { p.CashFails = map[domain.Currency]bool{domain.USD: true} }, nil, Withheld, "", "USD"},
+		"missing cash": {func(p *mock.Provider) { p.CashFails = map[domain.Currency]bool{domain.USD: true} }, nil, Withheld, "", "달러 매수 가능 금액"},
 		"no rate":      {nil, last(func(x *domain.Transaction) { x.Currency = domain.USD }), Withheld, "", "환율이 없는"},
 		"bond held":    {nil, last(func(x *domain.Transaction) { x.Type, x.AssetClass, x.Quantity = domain.TxBuy, "BOND", won(1) }), Withheld, "", "채권"},
 		"moved in":     {nil, last(func(x *domain.Transaction) { x.Type, x.Net = domain.TxSecurityIn, nil }), Estimated, "4209440", "1건"},

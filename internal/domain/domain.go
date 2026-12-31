@@ -289,14 +289,16 @@ func (q DataQuality) CashComplete() bool { return len(q.MissingCash) == 0 && len
 // IsComplete: usable for comparisons, plans and saved strategies.
 func (q DataQuality) IsComplete() bool { return q.CashComplete() && !q.FxEstimated }
 
+var cashKo = map[Currency]string{KRW: "원화", USD: "달러"}
+
 // CashNotices has one line per currency whose cash is unknown.
 func (q DataQuality) CashNotices() []string {
 	out := []string{}
 	for _, c := range q.MissingCash {
-		out = append(out, fmt.Sprintf("%s 매수 가능 금액 조회 실패: 빠짐 (0원이 아님). 총액·비중은 이 현금을 뺀 불완전 값", c))
+		out = append(out, fmt.Sprintf("%s 매수 가능 금액을 읽지 못했습니다(0원이 아닙니다). 총자산과 비중은 이 현금을 뺀 값입니다", cashKo[c]))
 	}
 	for _, c := range q.DuplicateCash {
-		out = append(out, fmt.Sprintf("%s 매수 가능 금액 중복 항목: 빠짐으로 처리. 총액·비중은 이 현금을 뺀 불완전 값", c))
+		out = append(out, fmt.Sprintf("%s 매수 가능 금액이 두 번 와서 쓰지 않았습니다. 총자산과 비중은 이 현금을 뺀 값입니다", cashKo[c]))
 	}
 	return out
 }
@@ -306,5 +308,5 @@ func (q DataQuality) FxNotices() []string {
 	if !q.FxEstimated {
 		return nil
 	}
-	return []string{fmt.Sprintf("USD/KRW 환율이 %s입니다: 달러 자산의 원화 환산·비중은 추정 값", q.FxSource.labelKo())}
+	return []string{fmt.Sprintf("USD/KRW 환율이 %s입니다. 달러 자산의 원화 금액과 비중은 추정한 값입니다", q.FxSource.labelKo())}
 }

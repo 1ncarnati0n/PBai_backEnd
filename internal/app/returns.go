@@ -128,7 +128,7 @@ func (s *Returns) replay(ctx context.Context, k classify.Key, flows []analytics.
 	}
 	// Bars from before the snapshot's day would set an old price against a new total.
 	if set.CapturedAt.In(zone).Format(time.DateOnly) < today {
-		b.Reason = "받아 둔 일봉이 총평가를 읽은 날보다 오래됐습니다"
+		b.Reason = "받아 둔 일봉이 총자산을 읽은 날보다 오래됐습니다"
 		return b, nil
 	}
 	closes := make([]analytics.Close, len(set.Bars))

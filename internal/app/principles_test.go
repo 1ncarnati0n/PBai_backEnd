@@ -57,7 +57,7 @@ func TestPrinciplesGate(t *testing.T) {
 		"no goals":     {nil, func(p *domain.Principles) { p.NearTermGoalsKRW = nil }, Withheld, "3년 안에"},
 		"unknown IRP":  {nil, func(p *domain.Principles) { p.OutsideAccounts[2].Held = domain.HeldUnknown }, Withheld, "IRP"},
 		"empty IRP":    {nil, func(p *domain.Principles) { p.OutsideAccounts[2].Held = domain.HeldYes }, Withheld, "IRP"},
-		"missing cash": {func(p *mock.Provider) { p.CashFails = map[domain.Currency]bool{domain.USD: true} }, func(*domain.Principles) {}, Withheld, "USD"},
+		"missing cash": {func(p *mock.Provider) { p.CashFails = map[domain.Currency]bool{domain.USD: true} }, func(*domain.Principles) {}, Withheld, "달러 매수 가능 금액"},
 		"fallback fx":  {func(p *mock.Provider) { p.FxFails = true }, func(*domain.Principles) {}, Estimated, "환율"},
 	} {
 		m := mock.New()
