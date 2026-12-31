@@ -81,7 +81,7 @@ curl -H "Authorization: Bearer $PBAI_API_TOKEN" http://127.0.0.1:8780/api/v1/hea
 - **LIVE(토스 실계좌, 읽기 전용)**는 `.env`에 `PBAI_SOURCE=live`와 `TOSS_CLIENT_ID` · `TOSS_CLIENT_SECRET`을 넣고 띄웁니다. `main`과 `stage`에서만 됩니다. 다른 브랜치의 `make dev`는 `.env`와 상관없이 MOCK입니다. 두 브랜치에서 모의 자료로 보려면 `make dev PBAI_SOURCE=mock`으로 띄웁니다. `PBAI_SOURCE=mock make dev`는 `.env`가 이겨 LIVE로 뜹니다.
 - LIVE 서버는 하루에 한 번, 그날 처음 켤 때 `data/live/pbai.db`를 `pbai.db.<날짜>`로 복사해 둡니다. 되돌리려면 서버를 끄고 `pbai.db-wal`과 `pbai.db-shm`을 치운 뒤 그 사본을 `pbai.db`로 복사합니다. 오래된 사본은 저절로 지우지 않습니다.
 - **LIVE는 한 장비에서만 띄웁니다.** 토스증권은 클라이언트당 유효 토큰이 하나뿐이고, 등록한 IP에서만 받습니다. Mac과 WSL에서 동시에 개발할 때는 둘 다 MOCK으로 띄웁니다.
-- 브라우저에서 쓰려면 [PBai_front](https://github.com/1ncarnati0n/PBai_front)를 띄우고 연결 화면에 이 서버 주소와 토큰을 넣습니다. 프론트 주소는 `PBAI_ALLOWED_ORIGINS`에 있어야 합니다. 기본값은 :5173과 :4173입니다.
+- 브라우저에서 쓰려면 [PBai_front](https://github.com/1ncarnati0n/PBai_front) 폴더에서 `pnpm dev`를 합니다. 이 서버가 떠 있지 않으면 함께 띄웁니다. 처음 한 번만 연결 화면에 토큰을 넣습니다. 다른 주소의 프론트에서 바로 부르려면 그 주소가 `PBAI_ALLOWED_ORIGINS`에 있어야 합니다. 기본값은 :5173과 :4173입니다.
 - 서버가 켜져 있으면 매일 한국 시간 07:00에 계좌를 읽어 기록합니다. `PBAI_DAILY_CAPTURE`로 시각을 바꾸거나 `off`로 끕니다.
 - 백테스트 자료는 `PBAI_HISTORY`로 고릅니다. `public`은 공개 자료를 내려받고 `mock`은 지어냅니다. 비우면 MOCK 서버는 `mock`, LIVE 서버는 `public`입니다.
 - 연구 자료는 `PBAI_RESEARCH`로 고릅니다. `public`은 논문 목록을 일주일에 한 번 읽고(무료, 키 없음) `mock`은 지어냅니다. 비우면 MOCK 서버는 `mock`, LIVE 서버는 `public`입니다. AI가 후보를 찾는 것은 화면에서 누를 때만입니다.

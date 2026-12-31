@@ -122,6 +122,15 @@ cd ../PBai_front && pnpm install && pnpm exec playwright install chromium && pnp
 
 ## 6. 다음 할 일
 
+### 2026-12-31 `pnpm dev` 하나로 띄우기
+
+- **`pnpm dev`가 백엔드까지 띄운다(사용자 요청).** 전에는 화면만 켜서, 백엔드를 따로 켜지 않으면 "연결할 수 없습니다"가 나왔다. `pnpm dev:remote`와 같은 스크립트(`scripts/dev.mjs`)이고 주소만 다르다.
+- **떠 있는 백엔드가 있으면 그것을 쓴다.** 실계좌 백엔드는 한 대만 떠야 한다.
+- **함정: 실계좌 서버는 토스에 계좌를 물은 뒤에야 듣기 시작한다.** 화면을 동시에 띄우면 먼저 열린 화면이 연결하지 못한다. 그래서 서버가 답할 때까지 기다렸다가 화면을 켠다.
+- **함정: 내장 브라우저는 두 번째 포트를 막기도 한다.** 그래서 `/api`도 화면의 주소에서 나오고, 저장된 :8780이 막히면 화면이 제 주소로 다시 연결한다. 개발할 때 proxy를 쓰지 않던 결정을 바꾼 것이다.
+- **함정: `deno task`는 `node`라는 명령을 Deno로 돌린다.** pnpm이 둔 `node_modules/.bin/node`는 셸 스크립트라 읽지 못하고 멈춘다. 그래서 `package.json`의 `dev`는 `pnpm exec node`로 적는다. `pnpm dev`와 `deno task dev`가 똑같이 뜬다.
+- Vite가 한 폴더에서 개발 서버를 하나만 허락한다. `pnpm dev`와 `pnpm dev:remote`를 함께 켤 수는 없다.
+
 ### 2026-12-31 에이전트 화면
 
 - **Linear의 에이전트 화면을 본뜬다(사용자 결정).** 대화는 가운데 좁은 폭으로 흐르고 입력칸은 아래에 붙는다. 질문은 오른쪽 말풍선, 답은 상자 없는 글이다. 본보기는 [Linear Agent](https://linear.app/docs/linear-agent)와 [Agent Interaction Guidelines](https://linear.app/developers/aig)다.
