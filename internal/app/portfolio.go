@@ -58,6 +58,9 @@ type Store interface {
 	ConcentrationLimits(ctx context.Context) (map[string]decimal.Decimal, error)
 }
 
+// RulesVersion names the rules account figures are computed with.
+var RulesVersion = analytics.Version + "-" + classify.RulesVersion
+
 // PortfolioView is the analytics of one stored snapshot, what it was computed
 // from, and the gate decisions.
 type PortfolioView struct {
@@ -294,7 +297,7 @@ func (s *Portfolio) view(ctx context.Context, snap domain.Snapshot, assumptions 
 	a := analytics.Compute(snap, overrides)
 	grouped, gates := analytics.GroupByUnderlying(a, follows), Gate(a.Quality)
 	return PortfolioView{
-		SnapshotID: snap.ID, AccountID: snap.AccountID, RulesVersion: analytics.Version + "-" + classify.RulesVersion,
+		SnapshotID: snap.ID, AccountID: snap.AccountID, RulesVersion: RulesVersion,
 		Manual: manual, Assumptions: assumed, Analytics: a,
 		Underlyings: grouped, Gates: gates,
 		Concentration: analytics.CheckConcentration(grouped, limits, gates.RuleWarnings.State == Withheld),

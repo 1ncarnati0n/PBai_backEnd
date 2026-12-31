@@ -51,17 +51,46 @@ type page struct {
 	f      *facts
 	source string
 	asOf   string
+	period string // of the figures that follow
+	basis  string // what they were computed from
 }
 
-func (p *page) at(t time.Time) { p.asOf = t.In(korea).Format(time.DateOnly) }
+func (p *page) at(t time.Time) {
+	p.asOf = t.In(korea).Format(time.DateOnly)
+	p.period = p.asOf
+}
 
-func (p *page) fact(label, value string, amount bool) {
+// account says the figures come from the account's record of t.
+func (p *page) account(t time.Time) {
+	p.at(t)
+	p.basis = "계좌 기록 " + t.UTC().Format(time.RFC3339Nano) + " · 규칙 " + app.RulesVersion
+}
+
+// over says the figures cover from to to, measured on n samples.
+func (p *page) over(from, to string, n int, unit string) {
+	p.period = fmt.Sprintf("%s~%s · 표본 %d%s", from, to, n, unit)
+}
+
+func (p *page) from(label string) Fact {
+	return Fact{Label: label, Source: p.source, AsOf: p.asOf, Period: p.period, Basis: p.basis, tagged: true}
+}
+
+func (p *page) fact(label, value string, amount bool) { p.put(label, value, "", amount) }
+
+// put writes a figure; unit is read from the value when empty.
+func (p *page) put(label, value, unit string, amount bool) {
 	p.f.allow(label)
-	id := p.f.add(Fact{Label: label, Value: value, Amount: amount, Source: p.source, AsOf: p.asOf})
+	x := p.from(label)
+	x.Value, x.Unit, x.Amount = value, unit, amount
+	mark := p.f.mark(p.f.add(x))
 	if amount {
-		value = "(금액, 번호로만 인용)"
+		value = "(금액, 인용으로만)"
 	}
-	fmt.Fprintf(&p.b, "%s | %s | %s\n", id, label, value)
+	fmt.Fprintf(&p.b, "%s | %s | %s\n", mark, label, value)
+}
+
+func (p *page) yearly(label string, d decimal.Decimal) {
+	p.put(label, signed(d)+"%", "%·연율", false)
 }
 
 func (p *page) pct(label string, d decimal.Decimal)    { p.fact(label, signed(d)+"%", false) }
@@ -81,7 +110,7 @@ func (p *page) pctIf(label string, d *decimal.Decimal) {
 
 // say adds a sentence of the server's own; its figures become facts.
 func (p *page) say(s string) {
-	p.b.WriteString(p.f.quote(p.source+"의 설명", p.source, p.asOf, s) + "\n")
+	p.b.WriteString(p.f.quote(p.from(p.source+"의 설명"), s) + "\n")
 }
 
 // decided says why something is held back or estimated. False when there is nothing to show.
@@ -121,14 +150,18 @@ var tools = []tool{
 			if err != nil {
 				return err
 			}
-			p.at(v.AsOf)
+			p.account(v.AsOf)
 			for _, n := range v.Quality.Notices {
 				p.say("주의: " + n)
 			}
 			p.won("총자산", v.TotalKRW)
 			p.won("평가손익", v.ProfitLossKRW)
 			p.pct("산 값에 견준 평가수익률", v.ProfitLossRatePct)
-			p.pctIf("최근 거래일의 손익률", v.DailyProfitLossRatePct)
+			if v.DailyProfitLossRatePct != nil {
+				p.put("최근 거래일의 손익률", signed(*v.DailyProfitLossRatePct)+"%", "%·일간", false)
+			} else {
+				p.say("최근 거래일의 손익률: 모름")
+			}
 			p.pct("현금을 뺀 투자 비중", v.MarketExposure.InvestedPct)
 			p.pctIf("현금 비중", v.TotalCashPct)
 			p.pctIf("레버리지를 곱한 투자 노출", v.MarketExposure.GrossPct)
@@ -166,7 +199,7 @@ var tools = []tool{
 			if err != nil {
 				return err
 			}
-			p.at(v.AsOf)
+			p.account(v.AsOf)
 			if v.Targets == nil {
 				p.say("목표 비중을 아직 정하지 않았습니다")
 				return nil
@@ -202,11 +235,12 @@ var tools = []tool{
 			if err != nil {
 				return err
 			}
-			p.at(v.AsOf)
+			p.account(v.AsOf)
 			if !p.decided(v.Decision) {
 				return nil
 			}
 			p.say("처음 돈을 넣은 날: " + v.Since)
+			p.over(v.Since, p.asOf, v.Days, "일")
 			p.count("지난 날", v.Days, "일")
 			if v.NetPaidInKRW != nil && v.GainKRW != nil {
 				p.won("넣은 돈에서 뺀 돈을 뺀 금액", *v.NetPaidInKRW)
@@ -215,7 +249,7 @@ var tools = []tool{
 			if v.Return != nil {
 				p.pct("기간 전체 수익률(넣은 때와 크기를 셈함)", v.Return.PeriodPct)
 				if v.Return.YearlyPct != nil {
-					p.pct("1년으로 바꾼 수익률", *v.Return.YearlyPct)
+					p.yearly("1년으로 바꾼 수익률", *v.Return.YearlyPct)
 				} else {
 					p.say("1년이 안 되어 연 수익률은 내지 않습니다")
 				}
@@ -232,7 +266,8 @@ var tools = []tool{
 				return err
 			}
 			if v.AsOf != nil {
-				p.at(*v.AsOf)
+				p.account(*v.AsOf)
+				p.over(v.Since, p.asOf, v.Records, "일")
 			}
 			p.count("기록한 날", v.Records, "일")
 			if !p.decided(v.Decision) || v.Risk == nil {
@@ -244,7 +279,11 @@ var tools = []tool{
 			if v.Risk.MaxPeakDate != "" {
 				p.say("그 기간: " + v.Risk.MaxPeakDate + "부터 " + v.Risk.MaxTroughDate + "까지")
 			}
-			p.pctIf("1년으로 바꾼 변동성", v.Risk.VolatilityPct)
+			if v.Risk.VolatilityPct != nil {
+				p.yearly("1년으로 바꾼 변동성", *v.Risk.VolatilityPct)
+			} else {
+				p.say("1년으로 바꾼 변동성: 모름")
+			}
 			return nil
 		},
 	},
@@ -261,6 +300,7 @@ var tools = []tool{
 				return nil
 			}
 			p.at(*v.SavedAt)
+			p.basis = fmt.Sprintf("투자 원칙 %d판 · 규칙 %s", v.Version, app.RulesVersion)
 			x := v.Principles
 			p.pct("폭락 때 위험자산이 떨어진다고 가정한 폭", x.CrashPct)
 			p.count("비상금으로 두는 생활비", x.EmergencyMonths, "개월치")
@@ -273,6 +313,8 @@ var tools = []tool{
 			if !p.decided(v.Assessment.Decision) || v.Assessment.RiskCap == nil {
 				return nil
 			}
+			p.at(v.Assessment.AsOf)
+			p.basis += " · 계좌 기록 " + v.Assessment.AsOf.UTC().Format(time.RFC3339Nano)
 			c := v.Assessment.RiskCap
 			p.pct("위험자산 상한", c.CapPct)
 			p.pct("지금 위험자산 비중", c.RiskyPct)
@@ -300,6 +342,7 @@ var tools = []tool{
 				}
 				none = false
 				p.at(a.OpenedAt)
+				p.basis = "알림 " + a.ID
 				p.say(p.asOf + "에 알림: " + a.Message)
 			}
 			if none {
@@ -329,7 +372,8 @@ var tools = []tool{
 					p.say("더 오래된 전략은 줄였습니다")
 					break
 				}
-				name := "전략 '" + p.f.quote("전략 이름", p.source, "", x.Card.Name) + "'"
+				p.period, p.basis = "", "전략 "+x.ID
+				name := "전략 '" + p.f.quote(p.from("전략 이름"), x.Card.Name) + "'"
 				p.b.WriteString(name + ": " + stateLabels[x.State] + "\n")
 				short := fmt.Sprintf("전략 %d", i+1)
 				p.b.WriteString("아래에서 " + short + "로 부름\n")
@@ -340,13 +384,15 @@ var tools = []tool{
 					p.count(short+"의 추세 평균 기간", x.Card.Spec.TrendMonths, "개월")
 				}
 				if t := x.Test; t != nil {
+					p.over(t.From, t.To, t.Months, "개월")
+					p.basis = "백테스트 " + t.BacktestID // kept with its data sets and engine version
 					if t.Mock {
 						p.say(short + "의 검증은 지어낸 자료로 했습니다")
 					}
-					p.pct(short+" 백테스트 연 수익률(세금 뒤)", t.Strategy.CAGRPct)
+					p.yearly(short+" 백테스트 연 수익률(세금 뒤)", t.Strategy.CAGRPct)
 					p.pct(short+" 백테스트 최대 낙폭", t.Strategy.MaxDrawdownPct)
 					if t.LeftAlone != nil {
-						p.pct("같은 비중을 그대로 둔 연 수익률", t.LeftAlone.CAGRPct)
+						p.yearly("같은 비중을 그대로 둔 연 수익률", t.LeftAlone.CAGRPct)
 						p.pct("같은 비중을 그대로 둔 최대 낙폭", t.LeftAlone.MaxDrawdownPct)
 					}
 					p.pctIf(short+"가 정말 더 나을 확률(시도 횟수를 셈함)", t.ConfidencePct)
@@ -355,6 +401,8 @@ var tools = []tool{
 					}
 				}
 				if m := x.Paper; m != nil {
+					p.over(m.From, m.To, len(m.Dates)-1, "일")
+					p.basis = "모의 운용 " + x.ID
 					p.say(short + " 모의 운용: " + m.From + "부터 " + m.To + "까지")
 					p.pct(short+" 모의 운용의 변화", m.ChangePct)
 				}
@@ -372,7 +420,7 @@ var tools = []tool{
 			if err != nil {
 				return err
 			}
-			p.source = "배우기: " + title
+			p.source, p.basis = "배우기: "+title, "배우기 "+args["topic"]
 			p.say(text)
 			v, err := s.Learning.List(ctx)
 			if err != nil {

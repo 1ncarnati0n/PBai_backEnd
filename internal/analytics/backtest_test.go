@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/1ncarnati0n/PBai_backEnd/internal/domain"
 )
 
@@ -221,4 +223,57 @@ func TestMoreTriesLessConfidence(t *testing.T) {
 	}
 	near(t, "no edge", Edge{Months: 241, Kurt: 3}.Confidence(1), 0.5, 1e-12)
 	near(t, "quantile", quantile(0.975), 1.959964, 1e-5)
+}
+
+// The same for a Korean security beside US assets, on the days both markets share.
+func TestTheFutureDoesNotLeakIntoKorea(t *testing.T) {
+	raw := invented("2001-01-01", 500)
+	dates := market(t, raw).Dates
+	after := func(cut string) Market { // everything past cut is different
+		other := map[domain.HistoryKey][]domain.HistoryPoint{}
+		for k, points := range raw {
+			for _, p := range points {
+				if k != domain.HistoryBill && p.Date > cut {
+					if k == domain.HistoryUSDKRW || k == domain.HistoryUS10Y {
+						p.Value *= 1.5
+					} else {
+						p.Value = 3 - p.Value
+					}
+				}
+				other[k] = append(other[k], p)
+			}
+		}
+		var bars []domain.Bar
+		for i, d := range dates {
+			if i%17 == 5 { // a Korean holiday
+				continue
+			}
+			v := 1000 + 200*math.Sin(float64(i)/15)
+			if d > cut {
+				v *= 1.7
+			}
+			bars = append(bars, domain.Bar{Date: d, Close: decimal.NewFromFloat(v)})
+		}
+		return market(t, other).WithKorea(bars)
+	}
+	whole := after("9999")
+	costs := taxed
+	costs.Monthly, costs.Exchange, costs.KoreaYield, costs.KoreaSellTax = 0.01, 0.002, 0.02, 0.002
+	half := map[domain.BacktestAsset]float64{domain.USStock: 0.5, domain.KRAsset: 0.5}
+	for ri, r := range []Rules{{Weights: half, Rebalance: "monthly", TrendMonths: 3}, {Weights: half, Rebalance: "yearly"}} {
+		start, ok := whole.Earliest(r, true)
+		if !ok {
+			t.Fatal("no start")
+		}
+		end := len(whole.Dates) - 1
+		want := whole.Simulate(r, costs, true, start, end)
+		for cut := start + 1; cut < end; cut++ {
+			got := after(whole.Dates[cut]).Simulate(r, costs, true, start, end)
+			for i := 0; i <= cut-start; i++ {
+				if math.Abs(want.Values[i]-got.Values[i]) > 1e-12 {
+					t.Fatalf("rules %d: the value on %s changed with what came after %s", ri, whole.Dates[start+i], whole.Dates[cut])
+				}
+			}
+		}
+	}
 }

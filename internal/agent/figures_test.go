@@ -13,6 +13,8 @@ func show(answer []Segment) string {
 			b.WriteString(s.Text)
 		case "removed":
 			b.WriteString("<빠짐>")
+		case "withheld":
+			b.WriteString("<보류>")
 		default:
 			b.WriteString("<" + s.Kind + " " + s.Text + ">")
 		}
@@ -65,7 +67,48 @@ func TestCleanHidesAmountsAndIdentity(t *testing.T) {
 
 func TestQuoteHidesAmounts(t *testing.T) {
 	f := newFacts()
-	if got := f.quote("알림", "알림", "", "위험자산 72.5%가 상한 60%를 넘었습니다. 2,500,000원만큼 많습니다"); got != "위험자산 [[F1]](= 72.5%)가 상한 [[F2]](= 60%)를 넘었습니다. [[F3]]만큼 많습니다" {
+	if got := f.quote(Fact{Label: "알림", Source: "알림"}, "위험자산 72.5%가 상한 60%를 넘었습니다. 2,500,000원만큼 많습니다"); got != "위험자산 [[F1]](= 72.5%)가 상한 [[F2]](= 60%)를 넘었습니다. [[F3]]만큼 많습니다" {
 		t.Error(got)
+	}
+}
+
+// A citation that differs from the fact in period, unit or sign takes its whole sentence with it.
+func TestCitationMustMatchTheFact(t *testing.T) {
+	f := newFacts()
+	f.add(Fact{Label: "기간 전체 수익률", Value: "12.5%", Period: "2024-03-02~2026-12-30 · 표본 1033일", tagged: true})
+	f.add(Fact{Label: "총자산", Value: "1,234,567원", Amount: true, Period: "2026-12-30", tagged: true})
+	f.add(Fact{Label: "차이", Value: "−3%p", Period: "2026-12-30", tagged: true})
+	f.add(Fact{Label: "연 수익률", Value: "4%", Unit: "%·연율", tagged: true})
+	f.add(Fact{Label: "질문에 쓴 금액", Value: "1500000", Amount: true})
+	const whole, total, drift, yearly = "[[F1|2024-03-02~2026-12-30 · 표본 1033일|%]]", "[[F2|2026-12-30|원]]", "[[F3|2026-12-30|%p]]", "[[F4|기간 없음|%·연율]]"
+	for i, want := range []string{whole, total, drift, yearly, "[[F5]]"} {
+		if got := f.list[i].mark(); got != want {
+			t.Errorf("mark %s, want %s", got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"수익률은 " + whole + "입니다. 총자산은 " + total + "입니다.":      "수익률은 <fact 12.5%>입니다. 총자산은 <fact 1,234,567원>입니다.",
+		"[[ F1 |2024-03-02~2026-12-30·표본 1033일| % ]]% 올랐습니다": "<fact 12.5%> 올랐습니다",
+		drift + "포인트 적고 " + yearly + "퍼센트입니다":                "<fact −3%p> 적고 <fact 4%>입니다",
+		"배당 뒤 " + whole + "배당, " + total + "원금, A-" + whole:  "배당 뒤 <fact 12.5%>배당, <fact 1,234,567원>원금, A-<fact 12.5%>",
+		"- " + total + "\n- " + drift:                        "- <fact 1,234,567원>\n- <fact −3%p>",
+		"넣은 돈은 [[F5]]원입니다":                                   "넣은 돈은 <fact 1500000>원입니다",
+		// Only the sentence that is wrong goes.
+		"최근 수익률은 [[F1|최근 1년|%]]입니다. 총자산은 " + total + "입니다.": "<보류> 총자산은 <fact 1,234,567원>입니다.",
+		"꼬리표가 없는 [[F1]]입니다":                                 "<보류>",
+		"단위가 다른 [[F2|2026-12-30|달러]]":                       "<보류>",
+		"연율이 아닌 [[F4|기간 없음|%]]":                             "<보류>",
+		total + "달러입니다":                                     "<보류>",
+		"$" + total:                                         "<보류>",
+		whole + "%p 올랐습니다":                                  "<보류>",
+		whole + "배입니다":                                      "<보류>",
+		drift + "%":                                         "<보류>",
+		"수익률은 −" + whole + "입니다":                            "<보류>",
+		"차이는 +" + drift + "입니다":                             "<보류>",
+	} {
+		got, wrong := f.check(in)
+		if show(got) != want || (len(wrong) > 0) != strings.Contains(want, "<보류>") {
+			t.Errorf("%s\n got %s\nwant %s", in, show(got), want)
+		}
 	}
 }

@@ -21,11 +21,31 @@ type Fact struct {
 	Amount bool   `json:"amount" doc:"An amount of money: its value was not sent to the model"`
 	Source string `json:"source" doc:"Where it comes from"`
 	AsOf   string `json:"asOf" doc:"Korean day; may be empty"`
+	Period string `json:"period" doc:"The day it holds for, or from~to with the sample size; empty when it has none"`
+	Unit   string `json:"unit" doc:"Such as %, %·연율 or 원"`
+	Basis  string `json:"basis" doc:"The records and the version of the rules it was computed from"`
+	tagged bool   // a citation must repeat the period and the unit
+}
+
+// mark is how the model must cite the fact. The basis is left out: the ID
+// already settles it, and it names records that have no reason to go out.
+func (x Fact) mark() string {
+	if !x.tagged {
+		return "[[" + x.ID + "]]"
+	}
+	period, unit := x.Period, x.Unit
+	if period == "" {
+		period = "기간 없음"
+	}
+	if unit == "" {
+		unit = "단위 없음"
+	}
+	return "[[" + x.ID + "|" + period + "|" + unit + "]]"
 }
 
 // Segment is a piece of an answer.
 type Segment struct {
-	Kind string `json:"kind" enum:"text,fact,example,removed" doc:"fact: the server's figure. example: a made-up one, marked so. removed: a figure without evidence stood here"`
+	Kind string `json:"kind" enum:"text,fact,example,removed,withheld" doc:"fact: the server's figure. example: a made-up one, marked so. removed: a figure without evidence stood here. withheld: a whole sentence whose citation does not match; text says why"`
 	Text string `json:"text" doc:"Empty when removed"`
 	Fact string `json:"fact" doc:"Id of the fact; empty for other kinds"`
 }
@@ -40,8 +60,35 @@ func newFacts() *facts { return &facts{known: map[string]bool{}} }
 
 func (f *facts) add(x Fact) string {
 	x.ID = "F" + strconv.Itoa(len(f.list)+1)
+	if x.Unit == "" {
+		x.Unit = unitOf(x.Value)
+	}
 	f.list = append(f.list, x)
 	return x.ID
+}
+
+// unitOf is what follows the digits of a value: 원 of 3,000만 원.
+func unitOf(value string) string {
+	i := strings.LastIndexFunc(value, unicode.IsDigit)
+	if i >= 0 {
+		_, n := utf8.DecodeRuneInString(value[i:])
+		i += n
+	}
+	return unitName(strings.TrimLeft(value[max(i, 0):], " 일이삼사오육륙칠팔구십백천만억조"))
+}
+
+func unitName(s string) string {
+	switch s = strings.ToUpper(s); s {
+	case "％", "퍼센트", "프로":
+		return "%"
+	case "%P", "%포인트", "퍼센트포인트", "포인트":
+		return "%p"
+	case "불", "USD", "$":
+		return "달러"
+	case "KRW", "₩", "￦":
+		return "원"
+	}
+	return s
 }
 
 func (f *facts) get(id string) (Fact, bool) {
@@ -50,6 +97,11 @@ func (f *facts) get(id string) (Fact, bool) {
 		return Fact{}, false
 	}
 	return f.list[i], true
+}
+
+func (f *facts) mark(id string) string {
+	x, _ := f.get(id)
+	return x.mark()
 }
 
 const (
@@ -69,7 +121,9 @@ const (
 var (
 	moneyRE   = regexp.MustCompile(`(?i)` + money)
 	figureRE  = regexp.MustCompile(`(?i)` + money + `|` + rate + `|` + bare)
-	refRE     = regexp.MustCompile(`\[\[\s*(F\p{Nd}+|예:[^\[\]]{1,40})\s*\]\]`)
+	refRE     = regexp.MustCompile(`\[\[\s*(?:예:([^\[\]]{1,40})|(F\p{Nd}+)\s*(?:\|[^\[\]]*)?)\s*\]\]`)
+	afterRE   = regexp.MustCompile(`(?i)^(?:\s*(?:%p|%포인트|%|％)|퍼센트포인트|퍼센트|프로|포인트|달러|유로|USD|KRW|원|불|엔|배)`)
+	endRE     = regexp.MustCompile(`[.!?。]+(\s+)|(\n+)`)
 	bracketRE = regexp.MustCompile(`\[\[[^\[\]]*\]\]`)
 	surelyRE  = regexp.MustCompile(`[,.]|\p{Nd}{5,}`)
 	longRE    = regexp.MustCompile(`\p{Nd}{5,}`)
@@ -127,14 +181,15 @@ func (f *facts) allow(s string) {
 
 // quote turns every figure of one of the server's own sentences into a fact,
 // so that it can be cited, and hides the amounts.
-func (f *facts) quote(label, source, asOf, s string) string {
+func (f *facts) quote(from Fact, s string) string {
 	return replace(figureRE, s, func(x string) string {
 		hide := moneyRE.MatchString(x)
-		id := f.add(Fact{Label: label, Value: strings.TrimSpace(x), Amount: hide, Source: source, AsOf: asOf})
+		from.Value, from.Amount = strings.TrimSpace(x), hide
+		mark := f.mark(f.add(from))
 		if hide {
-			return "[[" + id + "]]"
+			return mark
 		}
-		return fmt.Sprintf("[[%s]](= %s)", id, strings.TrimSpace(x))
+		return fmt.Sprintf("%s(= %s)", mark, from.Value)
 	})
 }
 
@@ -160,9 +215,76 @@ func (f *facts) clean(s, name string) string {
 	return s
 }
 
+// mismatch stands in for a sentence whose citation differs from the fact (ARCHITECTURE §9-5).
+const mismatch = "인용한 숫자의 기간 · 단위 · 기준이 계산 결과와 다릅니다"
+
 // check takes an answer apart. Figures come only from facts, from examples the
 // model marked as such, or from the question; any other is removed and listed.
-func (f *facts) check(answer string) (out []Segment, removed []string) {
+// A sentence that cites a fact with another period, unit or sign is withheld whole.
+func (f *facts) check(answer string) (out []Segment, wrong []string) {
+	add := func(s Segment) {
+		if n := len(out); s.Kind == "text" && n > 0 && out[n-1].Kind == "text" {
+			out[n-1].Text += s.Text
+			return
+		}
+		out = append(out, s)
+	}
+	sentence := func(s string) {
+		segments, removed, differs := f.sentence(s)
+		wrong = append(wrong, removed...)
+		if len(differs) > 0 {
+			wrong = append(wrong, differs...)
+			segments = []Segment{{Kind: "withheld", Text: mismatch}}
+		}
+		for _, x := range segments {
+			add(x)
+		}
+	}
+	at := 0
+	for _, m := range endRE.FindAllStringSubmatchIndex(answer, -1) {
+		space := max(m[2], m[4])
+		sentence(answer[at:space])
+		add(Segment{Kind: "text", Text: answer[space:m[1]]})
+		at = m[1]
+	}
+	sentence(answer[at:])
+	return out, wrong
+}
+
+// around looks at what stands right before and after a citation. skip is the
+// length of a unit the value has already; ok is false when a sign, a currency
+// or a unit there would turn the value into another one.
+func (x Fact) around(before, after string) (skip int, ok bool) {
+	sign, n := utf8.DecodeLastRuneInString(before)
+	switch {
+	case strings.ContainsRune("-−–", sign):
+		prev, _ := utf8.DecodeLastRuneInString(before[:len(before)-n])
+		if prev == utf8.RuneError || !unicode.IsLetter(prev) && !unicode.IsDigit(prev) && prev != ']' { // else a range or a hyphen
+			return 0, false
+		}
+	case sign == '+' && strings.HasPrefix(x.Value, "−"):
+		return 0, false
+	case strings.ContainsRune("$＄₩￦€¥", sign) && x.Unit != "" && unitName(string(sign)) != x.Unit:
+		return 0, false
+	}
+	found := afterRE.FindString(after)
+	unit := unitName(strings.TrimSpace(found))
+	if unit == "" {
+		return 0, true
+	}
+	last, _ := utf8.DecodeLastRuneInString(found)
+	next, _ := utf8.DecodeRuneInString(after[len(found):])
+	if unicode.Is(unicode.Hangul, last) && unicode.Is(unicode.Hangul, next) && !strings.ContainsRune("입이가은는을를로와과도만의에인였", next) {
+		return 0, true // 배당, 원칙: a word, not a unit
+	}
+	own, _, _ := strings.Cut(x.Unit, "·")
+	if own == "" { // the user typed an amount without one
+		return 0, true
+	}
+	return len(found), own == unit
+}
+
+func (f *facts) sentence(answer string) (out []Segment, removed, differs []string) {
 	add := func(s Segment) {
 		if s.Kind == "text" {
 			if s.Text == "" {
@@ -199,26 +321,25 @@ func (f *facts) check(answer string) (out []Segment, removed []string) {
 			removed = append(removed, ref)
 			continue
 		}
-		if text, ok := strings.CutPrefix(g[1], "예:"); ok {
-			add(Segment{Kind: "example", Text: strings.TrimSpace(text)})
+		if g[1] != "" {
+			add(Segment{Kind: "example", Text: strings.TrimSpace(g[1])})
 			continue
 		}
-		x, ok := f.get(g[1])
+		x, ok := f.get(g[2])
 		if !ok {
 			add(Segment{Kind: "removed"})
 			removed = append(removed, ref)
 			continue
 		}
-		add(Segment{Kind: "fact", Text: x.Value, Fact: x.ID})
-		for _, unit := range []string{"%p", "%", "원"} { // the value has its unit already
-			if strings.HasSuffix(x.Value, unit) && strings.HasPrefix(answer[at:], unit) {
-				at += len(unit)
-				break
-			}
+		skip, ok := x.around(before, answer[at:])
+		if !ok || strings.Join(strings.Fields(ref), "") != strings.Join(strings.Fields(x.mark()), "") {
+			differs = append(differs, ref+"(맞는 인용은 "+x.mark()+", 앞뒤에 부호나 다른 단위를 붙이지 않음)")
 		}
+		add(Segment{Kind: "fact", Text: x.Value, Fact: x.ID})
+		at += skip
 	}
 	plain(answer[at:])
-	return out, removed
+	return out, removed, differs
 }
 
 // plainText is an answer as a later question of the conversation shows it to
@@ -229,6 +350,8 @@ func plainText(answer []Segment, cited []Fact) string {
 		switch s.Kind {
 		case "removed":
 			b.WriteString("(근거 없는 숫자)")
+		case "withheld":
+			b.WriteString("(보류한 문장)")
 		case "fact":
 			if i := slices.IndexFunc(cited, func(x Fact) bool { return x.ID == s.Fact }); i < 0 || cited[i].Amount {
 				b.WriteString("(금액)")

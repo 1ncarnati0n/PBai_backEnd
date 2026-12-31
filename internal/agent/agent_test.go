@@ -76,6 +76,23 @@ func calls(names ...string) func(context.Context, Input) (Reply, error) {
 	}
 }
 
+// cites answers with the figure a tool gave under label, as it said to cite it.
+func (m *scripted) cites(before, label, after string) func(context.Context, Input) (Reply, error) {
+	return func(ctx context.Context, in Input) (Reply, error) {
+		mark := ""
+		for _, sent := range m.got {
+			for _, r := range sent.Results {
+				for line := range strings.Lines(r.Text) {
+					if f := strings.Split(line, " | "); len(f) == 3 && f[1] == label {
+						mark = f[0]
+					}
+				}
+			}
+		}
+		return says(before+mark+after)(ctx, in)
+	}
+}
+
 func newAgent(t *testing.T, m Model) (*Agent, domain.Account) {
 	t.Helper()
 	db, _, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pbai.db"))
@@ -129,7 +146,8 @@ func TestNothingPrivateGoesOut(t *testing.T) {
 	for _, x := range tools {
 		all = append(all, x.spec.Name)
 	}
-	m := &scripted{replies: []func(context.Context, Input) (Reply, error){calls(all...), says("총자산은 [[F2]]입니다"), says("네")}}
+	m := &scripted{}
+	m.replies = []func(context.Context, Input) (Reply, error){calls(all...), m.cites("총자산은 ", "총자산", "입니다"), says("네")}
 	a, account := newAgent(t, m)
 	loss := usd("7654321")
 	essential := usd("2345678")
@@ -181,10 +199,11 @@ func TestNothingPrivateGoesOut(t *testing.T) {
 }
 
 func TestAnswerWithoutEvidenceIsMendedOnceThenRemoved(t *testing.T) {
-	m := &scripted{replies: []func(context.Context, Input) (Reply, error){
-		calls("get_portfolio"), says("총자산은 98,765,432원"), says("총자산은 [[F1]]"),
+	m := &scripted{}
+	m.replies = []func(context.Context, Input) (Reply, error){
+		calls("get_portfolio"), says("총자산은 98,765,432원"), m.cites("총자산은 ", "총자산", ""),
 		says("총자산은 98,765,432원"), says("그래도 98,765,432원"),
-	}}
+	}
 	a, account := newAgent(t, m)
 	v := ask(t, a, AskInput{AccountID: account.ID, Question: "얼마예요?"})
 	if v.State != "done" || v.Answer[len(v.Answer)-1].Kind != "fact" || !strings.Contains(m.got[2].Text, "98,765,432원") {
@@ -308,6 +327,34 @@ func TestToolsOnlyTakeWhatTheyList(t *testing.T) {
 	for _, x := range specs() {
 		if !strings.HasPrefix(x.Name, "get_") || slices.Contains([]string{""}, x.Description) {
 			t.Errorf("%+v", x)
+		}
+	}
+}
+
+// Another period is told to the model once; if it stands, the sentence does not.
+func TestWrongPeriodIsMendedOnceThenWithheld(t *testing.T) {
+	m := &scripted{}
+	wrong := says("최근 1년 총자산은 [[F1|최근 1년|원]]입니다. 끝")
+	m.replies = []func(context.Context, Input) (Reply, error){calls("get_portfolio"), wrong, wrong}
+	a, account := newAgent(t, m)
+	v := ask(t, a, AskInput{AccountID: account.ID, Question: "얼마예요?"})
+	if show(v.Answer) != "<보류> 끝" || len(v.Facts) != 0 || !strings.Contains(m.got[2].Text, "맞는 인용은 [[F1|") {
+		t.Errorf("%+v\n%s", v, m.got[2].Text)
+	}
+}
+
+// Every figure a tool gives says what it covers and what it came from.
+func TestEveryFigureHasABasis(t *testing.T) {
+	a, account := newAgent(t, &scripted{})
+	for _, x := range tools {
+		f := newFacts()
+		if _, _, failed := use(ctx, a.sources, account.ID, Call{Name: x.spec.Name, Args: map[string]string{"topic": "currency"}}, f); failed {
+			t.Errorf("%s failed", x.spec.Name)
+		}
+		for _, y := range f.list {
+			if !y.tagged || y.Basis == "" && y.Label != "서로 다른 조건으로 돌린 백테스트" {
+				t.Errorf("%s: %+v", x.spec.Name, y)
+			}
 		}
 	}
 }

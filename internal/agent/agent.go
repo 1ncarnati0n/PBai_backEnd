@@ -516,8 +516,8 @@ func (a *Agent) answer(ctx context.Context, run domain.AgentRun, past []Turn, te
 			}
 			// Told what is wrong, a model can mend it; asked only to think again, it mostly cannot.
 			draft = &end
-			fix := "서버 검사: 근거 번호가 없는 숫자가 있어 사용자에게 보일 수 없습니다: " + strings.Join(removed, ", ") +
-				". 도구가 준 숫자는 [[번호]]로, 지어낸 예시는 [[예:값]]으로 바꾸고, 근거가 없는 숫자는 빼서 답 전체를 다시 쓰세요. 이 검사는 답에 적지 마세요."
+			fix := "서버 검사: 근거 번호가 없거나 인용이 도구가 준 것과 다른 숫자가 있어 사용자에게 보일 수 없습니다: " + strings.Join(removed, ", ") +
+				". 도구가 준 숫자는 도구가 준 인용 그대로, 지어낸 예시는 [[예:값]]으로 바꾸고, 근거가 없는 숫자는 빼서 답 전체를 다시 쓰세요. 이 검사는 답에 적지 마세요."
 			if a.add(ctx, run.ID, domain.AgentSent, sentBody{"다시 쓰기 요청", fix}) != nil {
 				return end
 			}

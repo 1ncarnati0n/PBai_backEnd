@@ -109,7 +109,7 @@ func (s *session) Next(ctx context.Context, in agent.Input) (agent.Reply, error)
 		n := 0
 		for line := range strings.Lines(in.Results[0].Text) {
 			if f := strings.Split(line, " | "); len(f) == 3 && n < 6 {
-				b.WriteString("- " + f[1] + ": [[" + f[0] + "]]\n")
+				b.WriteString("- " + f[1] + ": " + f[0] + "\n")
 				n++
 			}
 		}

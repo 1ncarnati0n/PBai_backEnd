@@ -620,7 +620,8 @@ func backtestNotes(s domain.BacktestSpec, weights map[domain.BacktestAsset]float
 			}
 		}
 		if p.KoreaPct.IsPositive() {
-			notes = append(notes, "국내 종목은 원화 수정주가를 쓰고 두 시장의 공통 거래일만 사용합니다. 장 마감 시각 차이와 국내 양도차익 과세는 반영하지 않습니다.")
+			notes = append(notes, "국내 종목은 원화 수정주가를 쓰고 두 시장의 공통 거래일만 사용합니다. 장 마감 시각 차이와 국내 양도차익 과세는 반영하지 않습니다.",
+				"지금 상장된 종목을 골라 과거를 계산했습니다. 상장폐지된 종목이 빠져 있어 결과가 좋게 나올 수 있습니다.")
 		}
 	}
 	if s.TrendMonths > 0 {

@@ -39,6 +39,7 @@ type PrinciplesView struct {
 
 // Assessment is what the principles mean for the assets known now.
 type Assessment struct {
+	AsOf     time.Time          `json:"-"` // of the account records it used; zero without one
 	Decision Decision           `json:"decision" doc:"withheld: riskCap is absent and reason says what is missing"`
 	RiskCap  *analytics.RiskCap `json:"riskCap,omitempty" doc:"Absent when withheld"`
 	TaxRooms []TaxRoom          `json:"taxRooms" doc:"What can still be paid in this year; empty without such accounts"`
@@ -266,6 +267,7 @@ func loosened(old, p domain.Principles) bool {
 
 // brokerage is what the provider's accounts hold, from stored snapshots.
 type brokerage struct {
+	asOf         time.Time // of the oldest record in the sums
 	total, risky decimal.Decimal
 	missing      []string // why the sums cannot be used
 	estimated    []string // why they are only estimates
@@ -289,6 +291,9 @@ func (s *Principles) brokerage(ctx context.Context) (brokerage, error) {
 		if err != nil {
 			return b, err
 		}
+		if b.asOf.IsZero() || v.AsOf.Before(b.asOf) {
+			b.asOf = v.AsOf
+		}
 		b.missing = append(b.missing, v.Quality.CashNotices()...)
 		b.estimated = append(b.estimated, v.Quality.FxNotices()...)
 		b.total = b.total.Add(v.TotalKRW)
@@ -306,7 +311,7 @@ var outsideNames = map[domain.OutsideKind]string{
 }
 
 func (s *Principles) assess(p domain.Principles, b brokerage) Assessment {
-	out := Assessment{TaxRooms: s.taxRooms(p)}
+	out := Assessment{AsOf: b.asOf, TaxRooms: s.taxRooms(p)}
 	missing, estimated := append([]string{}, b.missing...), append([]string{}, b.estimated...)
 	if p.MonthlyEssentialKRW == nil {
 		missing = append(missing, "월 필수 생활비를 입력하세요")

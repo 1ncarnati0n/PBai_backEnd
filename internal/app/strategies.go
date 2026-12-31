@@ -99,6 +99,9 @@ type StrategyTest struct {
 	ConfidencePct *decimal.Decimal `json:"confidencePct" nullable:"true" doc:"As in the backtest, judged by the attempts made since as well"`
 	YearsToTell   *int             `json:"yearsToTell" nullable:"true" doc:"How long results would have to be watched to show the edge is real, if it is half the backtest's; null when there was none"`
 	Mock          bool             `json:"mock"`
+	// What the figures cover, for whoever cites them; the screen reads the backtest itself.
+	From, To string `json:"-"`
+	Months   int    `json:"-"`
 }
 
 type PaperView struct {
@@ -709,7 +712,7 @@ func (s *Strategies) List(ctx context.Context) (StrategiesView, error) {
 			if err != nil {
 				return v, err
 			}
-			x.Test.ConfidencePct = b.ConfidencePct
+			x.Test.ConfidencePct, x.Test.From, x.Test.To, x.Test.Months = b.ConfidencePct, b.From, b.To, b.Months
 		}
 		if c.paper != nil {
 			w, err := s.paperView(ctx, c)
