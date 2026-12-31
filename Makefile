@@ -28,6 +28,8 @@ test: ## vet and race-enabled tests
 build: ## bin/pbai-server
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/pbai-server ./cmd/pbai-server
 
-verify: generate ## generated files unchanged, then test and build
+verify: generate ## generated files unchanged and .env.example without keys, then test and build
 	@test -z "$$(git status --porcelain -- $(GENERATED))" || { git status --short -- $(GENERATED); echo "generated files differ: run make generate and commit"; exit 1; }
+	@names=$$(sed -nE 's/^[# ]*([A-Z_]*(TOKEN|SECRET|KEY|CLIENT_ID)) *= *[^ ].*/\1/p' .env.example); \
+		test -z "$$names" || { echo ".env.example is public. Move these to .env:" $$names; exit 1; }
 	$(MAKE) test build

@@ -95,7 +95,7 @@ curl -H "Authorization: Bearer $PBAI_API_TOKEN" http://127.0.0.1:8780/api/v1/hea
 | `make dev` | 서버를 띄웁니다 |
 | `make test` | `go vet`, `go test -race` |
 | `make build` | `bin/pbai-server` |
-| `make verify` | 생성물이 커밋과 같은지 확인한 뒤 test와 build |
+| `make verify` | 생성물이 커밋과 같은지, `.env.example`에 키가 없는지 확인한 뒤 test와 build |
 
 API를 바꾸면 `make generate` 결과를 함께 커밋합니다. 프론트는 `pnpm sync:api`로 새 계약을 가져갑니다.
 
