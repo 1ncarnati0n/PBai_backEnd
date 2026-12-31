@@ -5,6 +5,11 @@
 -include .env
 export
 
+# Only main and stage may read the real account: anywhere else the data is made up, whatever .env says.
+ifeq ($(filter main stage,$(shell git branch --show-current)),)
+override PBAI_SOURCE := mock
+endif
+
 VERSION := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 GENERATED := contracts internal/storage/sqlite/dbgen
 
@@ -17,7 +22,7 @@ generate: ## sqlc code and the OpenAPI contract
 	sqlc generate
 	go run ./cmd/pbai-openapi > contracts/openapi.json
 
-dev: ## run the server (MOCK by default) on 127.0.0.1:8780
+dev: ## run the server on 127.0.0.1:8780: PBAI_SOURCE of .env on main and stage, MOCK on other branches
 	@test -n "$$PBAI_API_TOKEN" || { echo "set PBAI_API_TOKEN (in .env or the environment)"; exit 1; }
 	go run -ldflags "-X main.version=$(VERSION)" ./cmd/pbai-server
 

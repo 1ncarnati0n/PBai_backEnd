@@ -50,6 +50,11 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if cfg.Source == "live" { // main and stage share this file, and its daily records cannot be made again
+		if err := sqlite.Backup(ctx, cfg.DBPath(), time.Now()); err != nil {
+			return err
+		}
+	}
 	db, schemaVersion, err := sqlite.Open(ctx, cfg.DBPath())
 	if err != nil {
 		return err

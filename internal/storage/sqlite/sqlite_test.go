@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/1ncarnati0n/PBai_backEnd/internal/domain"
 )
@@ -39,6 +40,64 @@ func TestOpenMigratesAndSetsPragmas(t *testing.T) {
 	defer db.Close()
 	if v2 != v1 {
 		t.Fatalf("version after reopen = %d, want %d", v2, v1)
+	}
+}
+
+// main and stage share the live database: older code must not write to what newer code has changed.
+func TestOpenRefusesANewerSchema(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "pbai.db")
+	db, v, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)", v+1); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if db, _, err := Open(ctx, path); err == nil {
+		db.Close()
+		t.Error("opened a database of a newer version")
+	}
+}
+
+func TestBackupKeepsTheFirstCopyOfADay(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "pbai.db")
+	day := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	backup := func(now time.Time) {
+		t.Helper()
+		if err := Backup(ctx, path, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup(day) // no database yet: nothing to copy, and none is made
+	db, _, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close() // stays open, so the rows below are still in the write-ahead log
+	add := func() {
+		t.Helper()
+		if _, err := db.Exec("CREATE TABLE IF NOT EXISTS x (n); INSERT INTO x VALUES (1)"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add()
+	backup(day)
+	add()
+	backup(day.Add(time.Hour))
+	backup(day.AddDate(0, 0, 1))
+	for name, want := range map[string]int{"2026-12-31": 1, "2027-01-01": 2} {
+		c, _, err := Open(ctx, path+"."+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got int
+		if err := c.QueryRow("SELECT count(*) FROM x").Scan(&got); err != nil || got != want {
+			t.Errorf("%s: %d rows, want %d (%v)", name, got, want, err)
+		}
+		c.Close()
 	}
 }
 
