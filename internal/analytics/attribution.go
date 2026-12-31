@@ -53,21 +53,21 @@ func OpeningMarks(a Analytics) []HoldingChange {
 func (s *RestSplit) Attribute(rows []domain.Transaction, from, to time.Time, endFX decimal.Decimal, marks []HoldingChange) {
 	type positionFlow struct {
 		qty, mark, gross, fx decimal.Decimal
-		incomplete           bool
+		incomplete, restated bool
 	}
 	book := map[classify.Key]*positionFlow{}
-	lookup := func(m domain.Market, code string) *positionFlow {
-		k := classify.KeyOf(m, code)
+	lookup := func(k classify.Key) *positionFlow {
 		if book[k] == nil {
 			book[k] = &positionFlow{}
 		}
 		return book[k]
 	}
 	for _, h := range marks {
-		if h.Status == "restated" {
+		x := lookup(classify.KeyOf(h.Market, h.Code))
+		if h.Status == "restated" { // a split: its price move is counted already
+			x.restated = true
 			continue
 		}
-		x := lookup(h.Market, h.Code)
 		x.qty = x.qty.Add(h.ToQuantity.Sub(h.FromQuantity))
 		x.mark = x.mark.Add(h.TradeKRW)
 	}
@@ -98,17 +98,26 @@ func (s *RestSplit) Attribute(rows []domain.Transaction, from, to time.Time, end
 		switch t.Type {
 		case domain.TxExchangeIn, domain.TxExchangeOut:
 			s.ExchangeKRW = s.ExchangeKRW.Add(cash.Mul(rate))
-		case domain.TxBuy, domain.TxSell:
-			x := lookup(t.Market, t.Code)
-			if t.Code == "" || t.Quantity == nil || !t.Quantity.IsPositive() {
-				x.incomplete = true
-				continue
+		case domain.TxBuy, domain.TxSell, domain.TxDeposit, domain.TxWithdrawal:
+			traded := t.Type == domain.TxBuy || t.Type == domain.TxSell
+			if !traded && t.AssetClass == "" {
+				continue // the user's own money
 			}
-			qty := signed(t, *t.Quantity)
-			if t.Type == domain.TxSell {
-				qty = qty.Neg()
+			k := securityKey(t)
+			x := lookup(k)
+			if traded {
+				if k.Code == "" || t.Quantity == nil || !t.Quantity.IsPositive() {
+					x.incomplete = true
+					continue
+				}
+				qty := signed(t, *t.Quantity)
+				if t.Type == domain.TxSell {
+					qty = qty.Neg()
+				}
+				x.qty = x.qty.Sub(qty)
 			}
-			x.qty = x.qty.Sub(qty)
+			// Cash paid for or received from a share without a trade, as for new
+			// shares or the fraction left by a split, belongs to it all the same.
 			// Net already includes trade costs. Strip them once, as SplitRest shows them separately.
 			gross := cash.Add(signed(t, t.Commission.Add(t.Tax))).Neg()
 			x.gross = x.gross.Add(gross.Mul(close))
@@ -116,7 +125,7 @@ func (s *RestSplit) Attribute(rows []domain.Transaction, from, to time.Time, end
 		}
 	}
 	for _, x := range book {
-		if x.incomplete || !x.qty.IsZero() {
+		if x.incomplete || !x.qty.IsZero() && !x.restated {
 			s.Unmatched++
 			continue
 		}

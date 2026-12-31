@@ -36,22 +36,35 @@ func (p *Provider) DailyBars(ctx context.Context, m domain.Market, code string) 
 }
 
 func (p *Provider) HistoryBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
-	return p.bars(ctx, m, code, strconv.Itoa(pageSize), maxPages*depth, true)
+	return p.bars(ctx, m, code, strconv.Itoa(pageSize), "", maxPages*depth, true)
 }
 
 func (p *Provider) RecentBars(ctx context.Context, m domain.Market, code string) (domain.BarSet, error) {
-	return p.bars(ctx, m, code, strconv.Itoa(marketdata.RecentCount), 1, true)
+	return p.bars(ctx, m, code, strconv.Itoa(marketdata.RecentCount), "", 1, true)
 }
 
 func (p *Provider) RawBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
-	return p.bars(ctx, m, code, strconv.Itoa(pageSize), maxPages*depth, false)
+	return p.bars(ctx, m, code, strconv.Itoa(pageSize), "", maxPages*depth, false)
 }
-func (p *Provider) bars(ctx context.Context, m domain.Market, code, count string, pages int, adjusted bool) (domain.BarSet, error) {
+
+func (p *Provider) CloseOn(ctx context.Context, m domain.Market, code, day string) (decimal.Decimal, error) {
+	s, err := p.bars(ctx, m, code, "1", day+"T23:59:59+09:00", 1, false)
+	if err != nil {
+		return decimal.Decimal{}, err
+	}
+	return s.Bars[0].Close, nil
+}
+
+// bars reads back from before, or from now when it is empty.
+func (p *Provider) bars(ctx context.Context, m domain.Market, code, count, before string, pages int, adjusted bool) (domain.BarSet, error) {
 	zone, err := m.Zone()
 	if err != nil {
 		return domain.BarSet{}, err
 	}
 	q := url.Values{"symbol": {code}, "interval": {"1d"}, "count": {count}, "adjusted": {strconv.FormatBool(adjusted)}}
+	if before != "" {
+		q.Set("before", before)
+	}
 	var bars []domain.Bar // newest first, as Toss sends them
 	for range pages {
 		var page struct {

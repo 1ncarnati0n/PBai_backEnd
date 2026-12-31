@@ -20,6 +20,13 @@ type Decision struct {
 	Reason string    `json:"reason" doc:"Empty when allowed"`
 }
 
+// estimate adds a reason why the figures are no more than an estimate; an empty one changes nothing.
+func (d *Decision) estimate(reason string) {
+	if reason != "" {
+		d.State, d.Reason = Estimated, strings.TrimSpace(d.Reason+"\n"+reason)
+	}
+}
+
 // Gates says, per feature, what incomplete data may feed (ARCHITECTURE §2-3, §9-5).
 // Every screen, plan and agent run reads this one decision; none re-derives it.
 type Gates struct {

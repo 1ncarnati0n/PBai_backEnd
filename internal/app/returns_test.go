@@ -141,3 +141,115 @@ func TestReturnsPendingAndMissingBooking(t *testing.T) {
 		}
 	}
 }
+
+// move is shares of a holding of the mock account that went in or out on a day.
+func move(kind domain.TransactionType, day string, qty int64) domain.Transaction {
+	at, _ := time.Parse(time.RFC3339, day+"T09:00:00+09:00")
+	return domain.Transaction{Type: kind, Market: domain.MarketKR, Currency: domain.KRW, Code: "005930", AssetClass: "STOCK", Quantity: won(qty), Date: day, Settled: true, At: &at}
+}
+
+// The mock holds 45 of 005930, all bought.
+func TestReturnsWithMovedShares(t *testing.T) {
+	m := mock.New()
+	add := func(x domain.Transaction) func([]domain.Transaction) []domain.Transaction {
+		return func(rows []domain.Transaction) []domain.Transaction { return append([]domain.Transaction{x}, rows...) }
+	}
+	s, _, id := returnsAt(t, m, add(move(domain.TxSecurityOut, "2026-12-01", 5)))
+	v, err := s.Since(ctx, id, "")
+	if err != nil || v.Decision.State != Allowed || v.GainKRW.String() != "4209440" || v.Return.PeriodPct.String() != "15.58" || v.Breakdown.Unmatched != 0 {
+		t.Errorf("lent: %+v, %v", v, err)
+	}
+
+	s, _, id = returnsAt(t, m, add(move(domain.TxSecurityIn, "2026-12-01", 5)))
+	price, err := m.CloseOn(ctx, domain.MarketKR, "005930", "2026-12-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err = s.Since(ctx, id, "")
+	if err != nil || v.Decision.State != Estimated || !strings.Contains(v.Decision.Reason, "1건은 그날 종가") || !v.GainKRW.Equal(won(4_209_440).Sub(price.Mul(*won(5)))) || v.Return == nil {
+		t.Errorf("from elsewhere: %+v, %v", v, err)
+	}
+	l, err := s.ledger.Read(ctx, id)
+	if e := l.Entries[0]; err != nil || e.Type != domain.TxSecurityIn || e.Net != nil {
+		t.Errorf("the list must stay as the provider gives it: %+v, %v", e, err)
+	}
+	// A past close is asked for once, however often the record is read.
+	must(t)(s.ledger.portfolio.Capture(ctx, id))
+	if _, err := s.Since(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.ledger.provider.(*recorded); r.reads != 2 || r.closes != 1 {
+		t.Errorf("%d reads, %d closes", r.reads, r.closes)
+	}
+
+	s, _, id = returnsAt(t, m, add(move(domain.TxSecurityIn, "2026-12-01", 5)))
+	s.ledger.provider.(*recorded).noClose = true
+	if v, err = s.Since(ctx, id, ""); err != nil || v.Decision.State != Withheld || !strings.Contains(v.Decision.Reason, "들어오거나 나간 주식") {
+		t.Errorf("no price: %+v, %v", v, err)
+	}
+}
+
+// Only the move between the two snapshots counts for the change and for the risk.
+func TestMovedSharesBetweenSnapshots(t *testing.T) {
+	noon := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
+	s, _, id := returnsAt(t, mock.New(), func(rows []domain.Transaction) []domain.Transaction {
+		x, at := move(domain.TxSecurityIn, "2026-12-24", 5), noon.Add(time.Hour)
+		x.At = &at
+		return append([]domain.Transaction{x, move(domain.TxSecurityIn, "2026-12-01", 5)}, rows...)
+	})
+	port := s.ledger.portfolio
+	first, err := port.Latest(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port.now = func() time.Time { return noon.Add(24 * time.Hour) }
+	second := must(t)(port.Capture(ctx, id))
+	v, err := s.Rest(ctx, second.SnapshotID, first.SnapshotID)
+	if err != nil || v.Decision.State != Estimated || !strings.Contains(v.Decision.Reason, "1건은 그날 종가") || !v.Split.NetPaidInKRW.IsPositive() {
+		t.Errorf("change: %+v, %v", v, err)
+	}
+	r, err := NewRisk(s.ledger).Get(ctx, id)
+	if err != nil || r.Decision.State != Estimated || !strings.Contains(r.Decision.Reason, "1건은 그날 종가") || r.Risk == nil {
+		t.Errorf("risk: %+v, %v", r, err)
+	}
+}
+
+// A chart's window can end after the first deposit; twice that reaches it.
+func TestBenchmarkAsksForLongerBars(t *testing.T) {
+	s, charts, id := returnsAt(t, mock.New(), func(rows []domain.Transaction) []domain.Transaction {
+		x := rows[len(rows)-1]
+		at := time.Date(2021, 6, 1, 0, 0, 0, 0, time.UTC)
+		x.Net, x.At, x.Date = won(1000), &at, "2021-06-01"
+		return append(rows, x)
+	})
+	for i, want := range []string{"needs_bars", "compared"} {
+		depth := i + 1
+		charts.now = func() time.Time { return s.ledger.now().Add(time.Duration(depth) * time.Minute) }
+		if _, err := charts.Capture(ctx, domain.MarketKR, "069500", ChartOptions{Depth: depth}); err != nil {
+			t.Fatal(err)
+		}
+		if v, err := s.Since(ctx, id, "069500"); err != nil || v.Benchmark.State != want {
+			t.Errorf("depth %d: %+v, %v", depth, v.Benchmark, err)
+		}
+	}
+}
+
+// Put in, mostly taken out and put in again before a fall: one rate fits, but
+// at that rate the money taken out would not have been there.
+func TestUnevenReturnSaysSo(t *testing.T) {
+	s, _, id := returnsAt(t, mock.New(), func([]domain.Transaction) (rows []domain.Transaction) {
+		for _, x := range []struct {
+			kind domain.TransactionType
+			day  string
+			won  int64
+		}{{domain.TxDeposit, "2024-01-04", 100_000_000}, {domain.TxWithdrawal, "2023-01-04", 90_000_000}, {domain.TxDeposit, "2021-01-04", 100_000_000}} {
+			at, _ := time.Parse(time.DateOnly, x.day)
+			rows = append(rows, domain.Transaction{Type: x.kind, Market: domain.MarketKR, Currency: domain.KRW, Net: won(x.won), Date: x.day, Settled: true, At: &at})
+		}
+		return rows
+	})
+	v, err := s.Since(ctx, id, "")
+	if err != nil || v.Return == nil || v.Decision.State != Estimated || !strings.Contains(v.Decision.Reason, "뺀 돈이 모자랐을") {
+		t.Errorf("%+v, %v", v, err)
+	}
+}

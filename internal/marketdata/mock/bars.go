@@ -87,6 +87,19 @@ func (p *Provider) RecentBars(ctx context.Context, m domain.Market, code string)
 	return s, err
 }
 
+func (p *Provider) CloseOn(ctx context.Context, m domain.Market, code, day string) (decimal.Decimal, error) {
+	s, err := p.DailyBars(ctx, m, code)
+	if err != nil {
+		return decimal.Decimal{}, err
+	}
+	for _, b := range slices.Backward(s.Bars) {
+		if b.Date <= day {
+			return b.Close, nil
+		}
+	}
+	return decimal.Decimal{}, marketdata.ErrUpstream
+}
+
 // The mock series has no splits. The two captures intentionally have identical prices.
 func (p *Provider) RawBars(ctx context.Context, m domain.Market, code string, depth int) (domain.BarSet, error) {
 	s, err := p.HistoryBars(ctx, m, code, depth)

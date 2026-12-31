@@ -27,6 +27,8 @@ type TransactionReader interface {
 	// truncated means the oldest are missing.
 	Transactions(ctx context.Context, ref string) (rows []domain.Transaction, truncated bool, err error)
 	Commissions(ctx context.Context, ref string) ([]domain.Commission, error)
+	// CloseOn is the unadjusted close of a day in Korea, or the last one before it.
+	CloseOn(ctx context.Context, m domain.Market, code, day string) (decimal.Decimal, error)
 }
 
 // USD/KRW has stayed within about 700..2000 since 1997. The range rejects an

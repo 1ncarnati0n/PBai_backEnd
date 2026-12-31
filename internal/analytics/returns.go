@@ -61,11 +61,13 @@ func Flows(rows []domain.Transaction, asOf time.Time, zone *time.Location) []Flo
 type MoneyReturn struct {
 	PeriodPct decimal.Decimal  `json:"periodPct" doc:"Money-weighted return over the whole period, not per year"`
 	YearlyPct *decimal.Decimal `json:"yearlyPct" nullable:"true" doc:"The same per year; null under 365 days, where a yearly figure would be a guess"`
+	// Overdrawn: at this one steady rate the account could not have paid out
+	// every withdrawal, so the real return was far from steady.
+	Overdrawn bool `json:"-"`
 }
 
 // ComputeMoneyReturn needs flows oldest first. False when there is no single
-// answer: nothing was put in, no time has passed, or withdrawals exceed what
-// the rate would have grown to, where several rates can fit.
+// answer: nothing was put in, no time has passed, or several rates fit.
 func ComputeMoneyReturn(flows []Flow, value decimal.Decimal, end time.Time) (MoneyReturn, bool) {
 	if len(flows) == 0 || !flows[0].KRW.IsPositive() || value.IsNegative() {
 		return MoneyReturn{}, false
@@ -93,6 +95,19 @@ func ComputeMoneyReturn(flows []Flow, value decimal.Decimal, end time.Time) (Mon
 	if grown(lo) >= 0 || grown(hi) <= 0 {
 		return MoneyReturn{}, false
 	}
+	// Money put in and taken out by turns can fit several rates. Walk the whole
+	// range and count; rates closer than a step apart would look like one.
+	const steps = 1000
+	step, answers := math.Pow(hi/lo, 1.0/steps), 0
+	for from, below := lo, true; answers < 2 && from < 1e6; from *= step {
+		if next := grown(from*step) < 0; next != below {
+			below, lo, hi = next, from, from*step
+			answers++
+		}
+	}
+	if answers != 1 {
+		return MoneyReturn{}, false
+	}
 	for range 200 {
 		mid := math.Sqrt(lo * hi)
 		if grown(mid) < 0 {
@@ -102,19 +117,16 @@ func ComputeMoneyReturn(flows []Flow, value decimal.Decimal, end time.Time) (Mon
 		}
 	}
 	g := math.Sqrt(lo * hi)
-	// The rate is the only one when the account never goes below zero at it.
+	percent := func(f float64) decimal.Decimal { return decimal.NewFromFloat((f - 1) * 100).Round(2) }
+	r := MoneyReturn{PeriodPct: percent(g)}
 	balance := 0.0
 	for i := range amount {
 		if i > 0 {
 			balance *= math.Pow(g, left[i-1]-left[i])
 		}
 		balance += amount[i]
-		if balance < -1 { // a won of rounding
-			return MoneyReturn{}, false
-		}
+		r.Overdrawn = r.Overdrawn || balance < -1 // a won of rounding
 	}
-	percent := func(f float64) decimal.Decimal { return decimal.NewFromFloat((f - 1) * 100).Round(2) }
-	r := MoneyReturn{PeriodPct: percent(g)}
 	if days >= 365 {
 		r.YearlyPct = ptr(percent(math.Pow(g, 365/days)))
 	}
@@ -145,7 +157,7 @@ func Replay(flows []Flow, closes []Close, end string) (decimal.Decimal, bool) {
 // RestSplit takes apart what a change left over after price and currency.
 // Attribute can split rest further, preserving the sum.
 type RestSplit struct {
-	NetPaidInKRW  decimal.Decimal `json:"netPaidInKrw" doc:"Deposits less withdrawals"`
+	NetPaidInKRW  decimal.Decimal `json:"netPaidInKrw" doc:"Deposits less withdrawals, shares from and to elsewhere at that day's close"`
 	DividendsKRW  decimal.Decimal `json:"dividendsKrw" doc:"After tax"`
 	InterestKRW   decimal.Decimal `json:"interestKrw" doc:"After tax"`
 	CostsKRW      decimal.Decimal `json:"costsKrw" doc:"Commissions, fees and taxes on trades"`
@@ -158,11 +170,15 @@ type RestSplit struct {
 }
 
 // SplitRest uses the rows booked after from and up to to. The second result
-// counts dollar rows without a rate, the third rows of an
-// unknown kind and securities moved in or out, whose value is unknown.
+// counts dollar rows without a rate, the third rows of an unknown kind and
+// securities moved in or out that BookMoves could not explain.
 func SplitRest(rows []domain.Transaction, from, to time.Time, other decimal.Decimal) (s RestSplit, unconverted, unknown int) {
 	for _, t := range rows {
 		if !t.Settled || t.At == nil || !t.At.After(from) || t.At.After(to) {
+			continue
+		}
+		if t.Type == domain.TxOther || t.Type == domain.TxSecurityIn || t.Type == domain.TxSecurityOut {
+			unknown++
 			continue
 		}
 		rate := decimal.NewFromInt(1)
@@ -175,12 +191,14 @@ func SplitRest(rows []domain.Transaction, from, to time.Time, other decimal.Deci
 		}
 		net, costs := signed(t, known(t.Net)).Mul(rate), signed(t, t.Commission.Add(t.Tax)).Mul(rate)
 		switch t.Type {
-		case domain.TxDeposit:
-			if t.AssetClass == "" {
+		case domain.TxDeposit, domain.TxWithdrawal:
+			switch {
+			case t.AssetClass == "STOCK": // Attribute takes the rest of it to the share
+				s.CostsKRW = s.CostsKRW.Add(costs)
+			case t.AssetClass != "":
+			case t.Type == domain.TxDeposit:
 				s.NetPaidInKRW = s.NetPaidInKRW.Add(net)
-			}
-		case domain.TxWithdrawal:
-			if t.AssetClass == "" {
+			default:
 				s.NetPaidInKRW = s.NetPaidInKRW.Sub(net)
 			}
 		case domain.TxDividend:
@@ -191,8 +209,6 @@ func SplitRest(rows []domain.Transaction, from, to time.Time, other decimal.Deci
 			s.CostsKRW = s.CostsKRW.Add(costs)
 		case domain.TxFee:
 			s.CostsKRW = s.CostsKRW.Add(net)
-		case domain.TxOther, domain.TxSecurityIn, domain.TxSecurityOut:
-			unknown++
 		}
 	}
 	s.NetPaidInKRW, s.DividendsKRW, s.InterestKRW, s.CostsKRW = round2(s.NetPaidInKRW), round2(s.DividendsKRW), round2(s.InterestKRW), round2(s.CostsKRW)

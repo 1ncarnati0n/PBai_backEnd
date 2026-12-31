@@ -61,7 +61,9 @@ type LedgerEntry struct {
 
 type record struct {
 	snapshotID string
-	rows       []domain.Transaction
+	listed     []domain.Transaction // as the provider gives them
+	rows       []domain.Transaction // to add up: shares moved in or out written as trades and cash
+	valued     []time.Time          // when moves that rest on a close were booked
 	truncated  bool
 	fees       []domain.Commission
 	at         time.Time
@@ -75,13 +77,14 @@ type Ledger struct {
 	now        func() time.Time
 	reads      singleflight.Group
 
-	mu   sync.Mutex
-	last map[string]record
+	mu     sync.Mutex
+	last   map[string]record
+	closes map[string]decimal.Decimal // of days gone by, which do not change
 }
 
 // NewLedger accepts a nil provider: reads then return ErrUnavailable.
 func NewLedger(p marketdata.TransactionReader, portfolio *Portfolio, securities *Securities) *Ledger {
-	return &Ledger{provider: p, portfolio: portfolio, securities: securities, now: time.Now, last: map[string]record{}}
+	return &Ledger{provider: p, portfolio: portfolio, securities: securities, now: time.Now, last: map[string]record{}, closes: map[string]decimal.Decimal{}}
 }
 
 // read returns the newest stored snapshot and the provider's record.
@@ -97,7 +100,7 @@ func (s *Ledger) read(ctx context.Context, accountID string) (PortfolioView, rec
 	if err != nil {
 		return PortfolioView{}, record{}, err
 	}
-	r, err := s.record(ctx, acc, snap.SnapshotID)
+	r, err := s.record(ctx, acc, snap)
 	return snap, r, err
 }
 
@@ -108,7 +111,7 @@ func (s *Ledger) Read(ctx context.Context, accountID string) (LedgerView, error)
 	}
 
 	l := analytics.ComputeLedger(r.rows, r.at)
-	out := LedgerView{ReadAt: r.at, Truncated: r.truncated, Total: l.Total, Years: l.Years, Notices: []string{}, Fees: r.fees, Entries: make([]LedgerEntry, len(r.rows))}
+	out := LedgerView{ReadAt: r.at, Truncated: r.truncated, Total: l.Total, Years: l.Years, Notices: []string{}, Fees: r.fees, Entries: make([]LedgerEntry, len(r.listed))}
 	if out.Years == nil {
 		out.Years = []analytics.LedgerYear{}
 	}
@@ -127,7 +130,7 @@ func (s *Ledger) Read(ctx context.Context, accountID string) (LedgerView, error)
 	for _, h := range snap.Holdings {
 		names[classify.KeyOf(h.Market, h.Code)] = h.Name
 	}
-	for i, t := range r.rows {
+	for i, t := range r.listed {
 		e := LedgerEntry{Type: t.Type, Date: t.Date, Settled: t.Settled, Cancelled: t.Cancelled, Market: t.Market, Currency: t.Currency,
 			Code: t.Code, Quantity: t.Quantity, Price: t.Price, Net: t.Net, Commission: t.Commission, Tax: t.Tax}
 		k := classify.KeyOf(t.Market, t.Code)
@@ -167,34 +170,46 @@ func gain(snap PortfolioView, r record) Gain {
 		g.Decision = Decision{State: Withheld, Reason: strings.Join(withheld, "\n")}
 		return g
 	}
-	estimated := snap.Quality.FxNotices()
+	g.Decision = Decision{State: Allowed}
+	g.Decision.estimate(strings.Join(snap.Quality.FxNotices(), "\n"))
 	if n := analytics.Pending(r.rows).Count; n > 0 {
-		estimated = append(estimated, fmt.Sprintf("조회 시점에 미결제 매매 %d건이 있습니다. 결제 후 다시 확인하세요", n))
+		g.Decision.estimate(fmt.Sprintf("조회 시점에 미결제 매매 %d건이 있습니다. 결제 후 다시 확인하세요", n))
 	}
+	g.Decision.estimate(r.valuedIn(time.Time{}, snap.AsOf))
 	if l.UnpricedMoves > 0 {
-		estimated = append(estimated, fmt.Sprintf("다른 곳에서 들어오거나 나간 주식 %d건은 값을 몰라 넣은 돈에 세지 않았습니다", l.UnpricedMoves))
+		g.Decision.estimate(fmt.Sprintf("다른 곳에서 들어오거나 나간 주식 %d건은 값을 몰라 넣은 돈에 세지 않았습니다", l.UnpricedMoves))
 	}
 	if l.UnknownRows > 0 {
-		estimated = append(estimated, "종류를 모르는 거래가 있습니다")
-	}
-	g.Decision = Decision{State: Allowed}
-	if len(estimated) > 0 {
-		g.Decision = Decision{State: Estimated, Reason: strings.Join(estimated, "\n")}
+		g.Decision.estimate("종류를 모르는 거래가 있습니다")
 	}
 	v := snap.TotalKRW.Sub(l.Total.NetPaidInKRW)
 	g.TotalKRW, g.GainKRW = &snap.TotalKRW, &v
 	return g
 }
 
-func (s *Ledger) record(ctx context.Context, acc domain.Account, snapshotID string) (record, error) {
+// valuedIn says how many moves booked between two times rest on a close; empty for none.
+func (r record) valuedIn(from, to time.Time) string {
+	n := 0
+	for _, at := range r.valued {
+		if at.After(from) && !at.After(to) {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("다른 곳에서 들어오거나 나간 주식 %d건은 그날 종가로 값을 매겨, 넣거나 뺀 돈으로 셌습니다", n)
+}
+
+func (s *Ledger) record(ctx context.Context, acc domain.Account, snap PortfolioView) (record, error) {
 	s.mu.Lock()
 	r, ok := s.last[acc.ID]
 	s.mu.Unlock()
-	if ok && r.snapshotID == snapshotID && s.now().Sub(r.at) < ledgerAge {
+	if ok && r.snapshotID == snap.SnapshotID && s.now().Sub(r.at) < ledgerAge {
 		return r, nil
 	}
 	shared := context.WithoutCancel(ctx)
-	done := s.reads.DoChan(acc.ID+"/"+snapshotID, func() (any, error) {
+	done := s.reads.DoChan(acc.ID+"/"+snap.SnapshotID, func() (any, error) {
 		ctx, cancel := context.WithTimeout(shared, ledgerTimeout)
 		defer cancel()
 		at := s.now().UTC()
@@ -207,7 +222,8 @@ func (s *Ledger) record(ctx context.Context, acc domain.Account, snapshotID stri
 			slog.WarnContext(ctx, "no commission rates", "err", err)
 			fees = nil
 		}
-		r := record{snapshotID: snapshotID, rows: rows, truncated: truncated, fees: append([]domain.Commission{}, fees...), at: at}
+		booked, valued := analytics.BookMoves(rows, snap.Holdings, func(t domain.Transaction) *decimal.Decimal { return s.closeOn(ctx, t) })
+		r := record{snapshotID: snap.SnapshotID, listed: rows, rows: booked, valued: valued, truncated: truncated, fees: append([]domain.Commission{}, fees...), at: at}
 		s.mu.Lock()
 		s.last[acc.ID] = r
 		s.mu.Unlock()
@@ -219,4 +235,29 @@ func (s *Ledger) record(ctx context.Context, acc domain.Account, snapshotID stri
 	case r := <-done:
 		return r.Val.(record), r.Err
 	}
+}
+
+// closeOn is nil when there is no price: the move then counts as unknown.
+func (s *Ledger) closeOn(ctx context.Context, t domain.Transaction) *decimal.Decimal {
+	if t.Code == "" {
+		return nil
+	}
+	k := fmt.Sprint(t.Market, t.Code, t.Date)
+	s.mu.Lock()
+	v, ok := s.closes[k]
+	s.mu.Unlock()
+	if ok {
+		return &v
+	}
+	v, err := s.provider.CloseOn(ctx, t.Market, t.Code, t.Date)
+	if err != nil {
+		slog.WarnContext(ctx, "no close for a share moved in or out", "market", t.Market, "code", t.Code, "err", err)
+		return nil
+	}
+	if t.Date < s.now().In(korea).Format(time.DateOnly) {
+		s.mu.Lock()
+		s.closes[k] = v
+		s.mu.Unlock()
+	}
+	return &v
 }

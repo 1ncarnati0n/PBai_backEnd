@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/1ncarnati0n/PBai_backEnd/internal/domain"
+	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata"
 	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata/mock"
 	"github.com/1ncarnati0n/PBai_backEnd/internal/storage/sqlite"
 )
@@ -14,8 +17,17 @@ import (
 // recorded changes the mock's record and counts the reads.
 type recorded struct {
 	*mock.Provider
-	change func([]domain.Transaction) []domain.Transaction
-	reads  int
+	change  func([]domain.Transaction) []domain.Transaction
+	reads   int
+	closes  int
+	noClose bool
+}
+
+func (r *recorded) CloseOn(ctx context.Context, m domain.Market, code, day string) (decimal.Decimal, error) {
+	if r.closes++; r.noClose {
+		return decimal.Decimal{}, marketdata.ErrUnknownSymbol
+	}
+	return r.Provider.CloseOn(ctx, m, code, day)
 }
 
 func (r *recorded) Transactions(ctx context.Context, ref string) ([]domain.Transaction, bool, error) {

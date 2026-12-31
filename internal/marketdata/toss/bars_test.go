@@ -74,3 +74,15 @@ func TestDailyBarsRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestCloseOnAsksForThatDayUnadjusted(t *testing.T) {
+	f, p := start(t)
+	f.replies["/api/v1/candles?adjusted=false&before=2021-06-04T23%3A59%3A59%2B09%3A00&count=1&interval=1d&symbol=005930"] =
+		pageJSON("2021-06-03T00:00:00.000+09:00", candleJSON("2021-06-04T00:00:00.000+09:00", "101.5", "KRW"))
+	if v, err := p.CloseOn(context.Background(), domain.MarketKR, "005930", "2021-06-04"); err != nil || v.String() != "101.5" {
+		t.Errorf("%s, %v", v, err)
+	}
+	if _, err := p.CloseOn(context.Background(), domain.MarketKR, "000001", "2021-06-04"); err == nil {
+		t.Error("an unknown code has no close")
+	}
+}

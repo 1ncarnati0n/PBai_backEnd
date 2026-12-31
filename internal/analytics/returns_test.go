@@ -38,6 +38,9 @@ func TestMoneyReturn(t *testing.T) {
 		"taken before put": {flows(0, -1000, 10, 2000), "1500", 365, "", ""},
 		"more out than in": {flows(0, 100, 100, -230, 200, 132), "0", 365, "", ""}, // two rates fit
 		"everything gone":  {flows(0, 1000), "0", 365, "", ""},
+		"three rates fit":  {flows(0, 1000, 365, -4000, 730, 5270), "2288", 1095, "", ""}, // 10, 30 and 60% a year
+		// Halving every year leaves 500 to pay the 800 from, yet no other rate ends at 425.
+		"taken out before the fall": {flows(0, 1000, 365, -800, 730, 1000), "425", 1095, "-87.5", "-50"},
 	} {
 		got, ok := ComputeMoneyReturn(c.flows, d(c.value), day0.AddDate(0, 0, c.days))
 		if ok != (c.period != "") {
@@ -48,6 +51,9 @@ func TestMoneyReturn(t *testing.T) {
 			continue
 		}
 		eq(t, name+" period", got.PeriodPct, c.period)
+		if got.Overdrawn != (name == "taken out before the fall") {
+			t.Errorf("%s: overdrawn = %v", name, got.Overdrawn)
+		}
 		if (got.YearlyPct == nil) != (c.yearly == "") {
 			t.Errorf("%s: yearly = %v", name, got.YearlyPct)
 		} else if got.YearlyPct != nil {

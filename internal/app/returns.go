@@ -12,6 +12,7 @@ import (
 	"github.com/1ncarnati0n/PBai_backEnd/internal/analytics"
 	"github.com/1ncarnati0n/PBai_backEnd/internal/classify"
 	"github.com/1ncarnati0n/PBai_backEnd/internal/domain"
+	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata"
 )
 
 // ReturnsView is what the money put in has earned since the first deposit.
@@ -35,7 +36,7 @@ type Benchmark struct {
 	Market   domain.Market          `json:"market" enum:"KR,US"`
 	Code     string                 `json:"code"`
 	Name     string                 `json:"name"`
-	State    string                 `json:"state" enum:"compared,needs_bars,withheld" doc:"needs_bars: capture the security's bars and ask again"`
+	State    string                 `json:"state" enum:"compared,needs_bars,withheld" doc:"needs_bars: capture the security's bars with depth=2 and ask again"`
 	Reason   string                 `json:"reason" doc:"Empty when compared"`
 	Through  string                 `json:"through" doc:"Day of the last close used; empty unless compared"`
 	ValueKRW *decimal.Decimal       `json:"valueKrw" nullable:"true" doc:"Price only: no dividends, costs or taxes"`
@@ -97,6 +98,9 @@ func (s *Returns) Since(ctx context.Context, accountID, benchmark string) (Retur
 	v.Since, v.Days = flows[0].Day.Format(time.DateOnly), int(end.Sub(flows[0].Day).Hours()/24)
 	paid := snap.TotalKRW.Sub(*g.GainKRW)
 	v.NetPaidInKRW, v.TotalKRW, v.GainKRW, v.Return = &paid, &snap.TotalKRW, g.GainKRW, &ret
+	if ret.Overdrawn {
+		v.Decision.estimate("늘 이 수익률이었다면 중간에 뺀 돈이 모자랐을 것입니다. 시기마다 성과가 크게 달랐다는 뜻이니 번 돈과 함께 보세요")
+	}
 	split, _, _ := analytics.SplitRest(r.rows, time.Time{}, snap.AsOf, snap.TotalKRW)
 	split.Attribute(r.rows, time.Time{}, snap.AsOf, snap.FxUSDKRW, analytics.OpeningMarks(snap.Analytics))
 	v.Breakdown = &split
@@ -136,6 +140,9 @@ func (s *Returns) replay(ctx context.Context, k classify.Key, flows []analytics.
 	b.State, b.Reason = "withheld", ""
 	if first := flows[0].Day.Format(time.DateOnly); closes[0].Date > first {
 		b.Through, b.Reason = "", fmt.Sprintf("이 종목의 일봉이 %s부터라 첫 입금일(%s)을 덮지 못합니다", closes[0].Date, first)
+		if len(closes) == marketdata.ChartWindow { // what a chart asks for, not all there is
+			b.State = "needs_bars"
+		}
 		return b, nil
 	}
 	value, ok := analytics.Replay(flows, closes, today)
@@ -188,8 +195,9 @@ func (s *Returns) Rest(ctx context.Context, id, fromID string) (RestView, error)
 	}
 	split.Attribute(r.rows, c.From.CapturedAt, c.To.CapturedAt, c.Change.ToFx, c.Change.Holdings)
 	v := RestView{Decision: Decision{State: Allowed}, Split: &split}
+	v.Decision.estimate(r.valuedIn(c.From.CapturedAt, c.To.CapturedAt))
 	if unknown > 0 {
-		v.Decision = Decision{State: Estimated, Reason: fmt.Sprintf("종류나 값을 모르는 거래(주식 입고 · 출고 포함) %d건은 남은 금액에 들어 있습니다", unknown)}
+		v.Decision.estimate(fmt.Sprintf("종류나 값을 모르는 거래(주식 입고 · 출고 포함) %d건은 남은 금액에 들어 있습니다", unknown))
 	}
 	checkSplit(&v.Decision, split)
 	return v, nil
@@ -197,8 +205,7 @@ func (s *Returns) Rest(ctx context.Context, id, fromID string) (RestView, error)
 
 func checkSplit(d *Decision, s analytics.RestSplit) {
 	if s.Unmatched > 0 || s.RestKRW.Abs().GreaterThanOrEqual(decimal.NewFromInt(1)) {
-		d.State = Estimated
-		d.Reason = strings.TrimSpace(d.Reason + "\n거래내역과 평가액이 모두 일치하지 않아 확인되지 않은 금액을 따로 표시했습니다.")
+		d.estimate("거래내역과 평가액이 모두 일치하지 않아 확인되지 않은 금액을 따로 표시했습니다.")
 	}
 }
 

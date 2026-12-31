@@ -77,8 +77,9 @@ func (s *Risk) Get(ctx context.Context, accountID string) (RiskView, error) {
 		return withhold("입출금이 기록된 총평가와 맞지 않아 계산할 수 없습니다")
 	}
 	v.Risk, v.Decision = &risk, Decision{State: Allowed}
+	v.Decision.estimate(r.valuedIn(first, last))
 	if unknown > 0 {
-		v.Decision = Decision{State: Estimated, Reason: fmt.Sprintf("종류나 값을 모르는 거래(주식 입고 · 출고 포함)가 %d건 있어, 그만큼 오르내린 것으로 보일 수 있습니다", unknown)}
+		v.Decision.estimate(fmt.Sprintf("종류나 값을 모르는 거래(주식 입고 · 출고 포함)가 %d건 있어, 그만큼 오르내린 것으로 보일 수 있습니다", unknown))
 	}
 	return v, nil
 }

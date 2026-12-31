@@ -11,8 +11,8 @@ import (
 
 // LedgerSum adds up settled rows in won; dollars at each row's own rate.
 type LedgerSum struct {
-	PaidInKRW    decimal.Decimal `json:"paidInKrw" doc:"Deposits from outside; bond redemptions are not counted"`
-	WithdrawnKRW decimal.Decimal `json:"withdrawnKrw"`
+	PaidInKRW    decimal.Decimal `json:"paidInKrw" doc:"Deposits from outside, and shares from elsewhere at that day's close; bond redemptions are not counted"`
+	WithdrawnKRW decimal.Decimal `json:"withdrawnKrw" doc:"Shares moved elsewhere included, at that day's close"`
 	NetPaidInKRW decimal.Decimal `json:"netPaidInKrw"`
 	DividendsKRW decimal.Decimal `json:"dividendsKrw" doc:"After tax"`
 	InterestKRW  decimal.Decimal `json:"interestKrw" doc:"After tax"`
@@ -30,7 +30,7 @@ type Ledger struct {
 	Years []LedgerYear // newest first
 	// Unconverted counts settled dollar rows without a rate; they are in no sum.
 	Unconverted int
-	// UnpricedMoves counts securities moved in or out, whose value is unknown.
+	// UnpricedMoves counts securities moved in or out that BookMoves could not explain.
 	UnpricedMoves int
 	// UnknownRows counts kinds this version does not know.
 	UnknownRows int
@@ -64,6 +64,7 @@ func ComputeLedger(rows []domain.Transaction, asOf time.Time) Ledger {
 		switch t.Type {
 		case domain.TxSecurityIn, domain.TxSecurityOut:
 			l.UnpricedMoves++
+			continue // the fee on it never left the account's cash
 		case domain.TxOther:
 			l.UnknownRows++
 			continue
@@ -94,7 +95,7 @@ func ComputeLedger(rows []domain.Transaction, asOf time.Time) Ledger {
 			case domain.TxWithdrawal:
 				if t.AssetClass == "" {
 					s.WithdrawnKRW = s.WithdrawnKRW.Add(net)
-				} else { // tax on a bond, which the row may also repeat as its tax
+				} else if t.AssetClass != "STOCK" { // tax on a bond, which the row may also repeat as its tax
 					costs = net
 				}
 			case domain.TxDividend:
