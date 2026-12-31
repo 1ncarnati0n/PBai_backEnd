@@ -251,3 +251,9 @@ func (s *Securities) listedName(k classify.Key) string {
 	}
 	return s.listed[i].Name
 }
+
+// NameOf names a security written as KR:005930, by its code until the listing is here.
+func (s *Securities) NameOf(security string) string {
+	market, code, _ := strings.Cut(security, ":")
+	return cmp.Or(s.listedName(classify.KeyOf(domain.Market(market), code)), code)
+}

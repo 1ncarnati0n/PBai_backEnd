@@ -58,10 +58,11 @@ func newServer(t *testing.T) *httptest.Server {
 	strategies := app.NewStrategies(store, backtests, principles, alerts, mock.New())
 	returns, profiles, learning := app.NewReturns(ledger, store), app.NewProfiles(store), app.NewLearning(store, portfolio, principles, risk, backtests)
 	research := app.NewResearch(store, papersmock.New(), backtests, slog.New(slog.DiscardHandler))
-	helper := agent.New(store, agent.Sources{Portfolio: portfolio, Targets: targets, Returns: returns, Risk: risk, Principles: principles,
+	charts := app.NewCharts(mock.New(), store, "mock")
+	helper := agent.New(store, agent.Sources{Charts: charts, Securities: securities, Portfolio: portfolio, Targets: targets, Returns: returns, Risk: risk, Principles: principles,
 		Alerts: alerts, Strategies: strategies, Backtests: backtests, Learning: learning, Profiles: profiles, Research: research}, agentmock.New(), slog.New(slog.DiscardHandler))
 	t.Cleanup(helper.Close)
-	h := NewHandler(Deps{Journal: &app.Journal{Store: store}, Intraday: &app.Intraday{Feed: mock.New(), Source: "mock"}, Research: research, Learning: learning, Agent: helper, Risk: risk, Alerts: alerts, Backtests: backtests, Strategies: strategies, Recheck: recheck, Version: "test", Source: "mock", SchemaVersion: v, Workspaces: workspace.NewService(db), Portfolio: portfolio, Charts: app.NewCharts(mock.New(), store, "mock"), Lines: app.NewLines(store), Securities: securities, Ledger: ledger, Returns: returns, Profiles: profiles, Principles: principles, Targets: targets}, token, []string{origin})
+	h := NewHandler(Deps{Journal: &app.Journal{Store: store}, Intraday: &app.Intraday{Feed: mock.New(), Source: "mock"}, Research: research, Learning: learning, Agent: helper, Risk: risk, Alerts: alerts, Backtests: backtests, Strategies: strategies, Recheck: recheck, Version: "test", Source: "mock", SchemaVersion: v, Workspaces: workspace.NewService(db), Portfolio: portfolio, Charts: charts, Lines: app.NewLines(store), Securities: securities, Ledger: ledger, Returns: returns, Profiles: profiles, Principles: principles, Targets: targets}, token, []string{origin})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv

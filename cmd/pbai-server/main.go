@@ -132,8 +132,9 @@ func run(log *slog.Logger) error {
 	case "mock":
 		model = agentmock.New()
 	}
+	charts := app.NewCharts(provider, store, cfg.Source)
 	helper := agent.New(store, agent.Sources{
-		Portfolio: portfolio, Targets: targets, Returns: returns, Risk: risk, Principles: principles, Alerts: alerts,
+		Portfolio: portfolio, Targets: targets, Returns: returns, Risk: risk, Principles: principles, Alerts: alerts, Charts: charts, Securities: securities,
 		Strategies: strategies, Backtests: backtests, Learning: learning, Profiles: profiles, Research: research,
 	}, model, log)
 	defer helper.Close() // before the database: its end is stored
@@ -161,7 +162,7 @@ func run(log *slog.Logger) error {
 		Handler: httpapi.NewHandler(httpapi.Deps{
 			Version: version, Source: cfg.Source, SchemaVersion: schemaVersion,
 			Workspaces: workspace.NewService(db), Portfolio: portfolio,
-			Journal: &app.Journal{Store: store}, Intraday: intraday, Charts: app.NewCharts(provider, store, cfg.Source), Lines: app.NewLines(store), Securities: securities, Principles: principles, Targets: targets,
+			Journal: &app.Journal{Store: store}, Intraday: intraday, Charts: charts, Lines: app.NewLines(store), Securities: securities, Principles: principles, Targets: targets,
 			Ledger: ledger, Returns: returns, Profiles: profiles, Learning: learning, Agent: helper, Research: research, DailyCapture: dailyStatus,
 			Risk: risk, Alerts: alerts, Backtests: backtests, Strategies: strategies, Recheck: watch.Recheck,
 		}, cfg.APIToken, cfg.AllowedOrigins),

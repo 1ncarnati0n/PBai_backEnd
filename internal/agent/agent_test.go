@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -95,6 +97,9 @@ func (m *scripted) cites(before, label, after string) func(context.Context, Inpu
 	}
 }
 
+// onChart are the securities whose bars are stored.
+var onChart = map[domain.Market]string{domain.MarketKR: "005930", domain.MarketUS: "MSFT"}
+
 func newAgent(t *testing.T, m Model) (*Agent, domain.Account) {
 	t.Helper()
 	db, _, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pbai.db"))
@@ -106,7 +111,8 @@ func newAgent(t *testing.T, m Model) (*Agent, domain.Account) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	portfolio := app.NewPortfolio(mock.New(), store)
+	provider := mock.New()
+	portfolio := app.NewPortfolio(provider, store)
 	if err := portfolio.RegisterAccounts(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -114,15 +120,27 @@ func newAgent(t *testing.T, m Model) (*Agent, domain.Account) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := portfolio.Capture(ctx, accounts[0].ID); err != nil {
+	for _, fx := range []decimal.Decimal{provider.Fx.Sub(usd("50")), provider.Fx} { // an earlier record, and only the rate moved since
+		provider.Fx = fx
+		if _, err := portfolio.Capture(ctx, accounts[0].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	securities, charts := app.NewSecurities(provider, provider, store), app.NewCharts(provider, store, "mock")
+	if err := securities.Warm(ctx); err != nil {
 		t.Fatal(err)
 	}
+	for _, m := range []domain.Market{domain.MarketKR, domain.MarketUS} {
+		if _, err := charts.Capture(ctx, m, onChart[m], app.ChartOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	principles := app.NewPrinciples(store, portfolio)
-	ledger := app.NewLedger(mock.New(), portfolio, app.NewSecurities(mock.New(), mock.New(), store))
+	ledger := app.NewLedger(provider, portfolio, securities)
 	targets, risk := app.NewTargets(store, portfolio, principles), app.NewRisk(ledger)
 	alerts, backtests := app.NewAlerts(store, portfolio, targets, principles, risk), app.NewBacktests(store, mock.New())
 	research := app.NewResearch(store, papersmock.New(), backtests, slog.New(slog.DiscardHandler))
-	a := New(store, Sources{Research: research, Portfolio: portfolio, Targets: targets, Returns: app.NewReturns(ledger, store), Risk: risk, Principles: principles,
+	a := New(store, Sources{Charts: charts, Securities: securities, Research: research, Portfolio: portfolio, Targets: targets, Returns: app.NewReturns(ledger, store), Risk: risk, Principles: principles,
 		Alerts: alerts, Strategies: app.NewStrategies(store, backtests, principles, alerts, mock.New()), Backtests: backtests,
 		Learning: app.NewLearning(store, portfolio, principles, risk, backtests), Profiles: app.NewProfiles(store)}, m, slog.New(slog.DiscardHandler))
 	t.Cleanup(a.Close)
@@ -164,7 +182,8 @@ func TestNothingPrivateGoesOut(t *testing.T) {
 	if _, err := a.sources.Profiles.Save(ctx, 0, domain.Profile{Name: "홍길동", IncomeBand: "unknown"}); err != nil {
 		t.Fatal(err)
 	}
-	v := ask(t, a, AskInput{AccountID: account.ID, Question: "홍길동인데 1,500만 원 넣은 " + account.ProviderRef + " 계좌 어때요?"})
+	v := ask(t, a, AskInput{AccountID: account.ID, Question: "홍길동인데 1,500만 원 넣은 " + account.ProviderRef + " 계좌 어때요?",
+		Screen: ScreenInput{Name: "compare", Securities: []string{"KR:005930", "US:MSFT"}}})
 	if v.State != "done" || v.Facts[0].Label != "총자산" && !v.Facts[0].Amount {
 		t.Fatalf("%+v", v)
 	}
@@ -336,7 +355,7 @@ func TestLessonQuestionGoesAlongAndCountsAsHelp(t *testing.T) {
 func TestToolsOnlyTakeWhatTheyList(t *testing.T) {
 	a, account := newAgent(t, nil)
 	for _, c := range []Call{{Name: "place_order"}, {Name: "get_lesson", Args: map[string]string{"topic": "x"}}, {Name: "get_lesson"}} {
-		if _, text, failed := use(ctx, a.sources, account.ID, c, newFacts()); !failed {
+		if _, text, failed := use(ctx, a.sources, scope{account: account.ID, day: time.Now()}, c, newFacts()); !failed {
 			t.Errorf("%+v: %s", c, text)
 		}
 	}
@@ -381,7 +400,7 @@ func TestToolsSayWhatHoldsTheCap(t *testing.T) {
 	}
 	f, sent := newFacts(), ""
 	for _, name := range []string{"get_principles", "get_targets"} {
-		_, text, failed := use(ctx, a.sources, account.ID, Call{Name: name}, f)
+		_, text, failed := use(ctx, a.sources, scope{account: account.ID, day: time.Now()}, Call{Name: name}, f)
 		if failed {
 			t.Fatal(text)
 		}
@@ -400,9 +419,10 @@ func TestToolsSayWhatHoldsTheCap(t *testing.T) {
 // Every figure a tool gives says what it covers and what it came from.
 func TestEveryFigureHasABasis(t *testing.T) {
 	a, account := newAgent(t, &scripted{})
+	on := scope{account: account.ID, day: time.Now(), screen: ScreenInput{Securities: []string{"KR:005930", "US:MSFT"}}}
 	for _, x := range tools {
 		f := newFacts()
-		if _, _, failed := use(ctx, a.sources, account.ID, Call{Name: x.spec.Name, Args: map[string]string{"topic": "currency"}}, f); failed {
+		if _, _, failed := use(ctx, a.sources, on, Call{Name: x.spec.Name, Args: map[string]string{"topic": "currency"}}, f); failed {
 			t.Errorf("%s failed", x.spec.Name)
 		}
 		for _, y := range f.list {
@@ -413,5 +433,80 @@ func TestEveryFigureHasABasis(t *testing.T) {
 				t.Errorf("%s: no unit for %s", x.spec.Name, y.Value)
 			}
 		}
+	}
+}
+
+// The model hears which screen it is asked on and reads what is there; it cannot ask for anything else.
+func TestScreenGoesAlongWithTheQuestion(t *testing.T) {
+	m := &scripted{}
+	a, account := newAgent(t, m)
+	about := func(s ScreenInput) (sent, read string) {
+		t.Helper()
+		m.got, m.replies = nil, []func(context.Context, Input) (Reply, error){calls("get_securities"), says("네")}
+		if v := ask(t, a, AskInput{AccountID: account.ID, Question: "이 종목 어때요?", Screen: s}); v.State != "done" || v.Steps[0].Text != m.got[0].Text {
+			t.Fatalf("%+v", v)
+		}
+		return m.got[0].Text, m.got[1].Results[0].Text
+	}
+	sent, read := about(ScreenInput{Name: "chart", Securities: []string{"KR:005930"}})
+	if !strings.Contains(sent, "(지금 보는 화면: 차트. 화면의 종목: 삼성전자)\n이 종목 어때요?") {
+		t.Error(sent)
+	}
+	if strings.Count(read, "삼성전자 가격 변화") != 2 || !strings.Contains(read, "| 삼성전자 종가 | (금액") || strings.Contains(read, "Microsoft") {
+		t.Error(read)
+	}
+	// The comparison is read over its own days.
+	_, read = about(ScreenInput{Name: "compare", Securities: []string{"KR:005930", "US:MSFT"}, From: "2026-06-01", To: "2026-06-30"})
+	if strings.Count(read, "가격 변화") != 2 || !strings.Contains(read, "|2026-06-01~2026-06-30 · 표본 ") {
+		t.Error(read)
+	}
+	for want, s := range map[string]ScreenInput{
+		"띄운 종목이 없습니다":  {Name: "targets"},
+		"일봉을 받아 두지 않은": {Name: "chart", Securities: []string{"US:AAPL"}},
+		"모자라":          {Name: "chart", Securities: []string{"KR:005930"}, From: "2100-01-01"},
+	} {
+		if _, read = about(s); !strings.Contains(read, want) {
+			t.Errorf("%+v: %s", s, read)
+		}
+	}
+	if sent, _ = about(ScreenInput{}); strings.Contains(sent, "화면") {
+		t.Error(sent)
+	}
+	if _, err := a.Ask(ctx, AskInput{AccountID: account.ID, Question: "질문", Screen: ScreenInput{Name: "x"}}); !errors.Is(err, app.ErrInvalid) {
+		t.Errorf("%v", err)
+	}
+}
+
+// The contract lists the screens in a tag, which cannot be read from the map.
+func TestEveryScreenHasAName(t *testing.T) {
+	field, _ := reflect.TypeFor[ScreenInput]().FieldByName("Name")
+	listed := strings.Split(field.Tag.Get("enum"), ",")
+	if named := slices.Sorted(maps.Keys(screens)); !slices.Equal(slices.Sorted(slices.Values(listed)), named) {
+		t.Errorf("%v\n%v", listed, named)
+	}
+	for id, name := range screens {
+		if _, tab, ok := strings.Cut(name, " > "); !strings.Contains(system, name) && (!ok || !strings.Contains(system, tab)) {
+			t.Errorf("the instructions never name %s", id)
+		}
+	}
+}
+
+func TestChangeSinceTheEarlierRecord(t *testing.T) {
+	a, account := newAgent(t, &scripted{})
+	f := newFacts()
+	_, text, failed := use(ctx, a.sources, scope{account: account.ID, day: time.Now()}, Call{Name: "get_change"}, f)
+	share := func(label string) string {
+		i := slices.IndexFunc(f.list, func(x Fact) bool { return x.Label == label })
+		if i < 0 {
+			t.Fatalf("no %s in %s", label, text)
+		}
+		return f.list[i].Value
+	}
+	// 50 won on 14,884 dollars, against 38,138,900 won before.
+	if failed || share("총자산이 달라진 비율") != "1.95%" || share("환율이 바꾼 몫") != "1.95%p" || share("가격이 바꾼 몫") != "0%p" || share("환율이 바꾼 금액") != "744,200원" {
+		t.Errorf("%s %+v", text, f.list)
+	}
+	if !strings.Contains(text, "Vanguard S&P 500 ETF의 가격과 환율이 바꾼 몫 | 0.71%p") || strings.Contains(text, "삼성전자") || strings.Contains(text, "744,200") {
+		t.Error(text)
 	}
 }

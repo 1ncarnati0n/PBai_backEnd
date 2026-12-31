@@ -4,6 +4,7 @@
 package mock
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"regexp"
@@ -70,12 +71,25 @@ var topics = []struct {
 	words []string
 	tool  string
 }{
+	{[]string{"이 종목", "화면의 종목"}, "get_securities"},
+	{[]string{"달라", "변화"}, "get_change"},
 	{[]string{"목표"}, "get_targets"},
 	{[]string{"벌었", "성과", "수익"}, "get_returns"},
 	{[]string{"위험", "떨어", "낙폭"}, "get_risk"},
 	{[]string{"원칙", "상한"}, "get_principles"},
 	{[]string{"알림"}, "get_alerts"},
 	{[]string{"전략", "백테스트"}, "get_strategies"},
+}
+
+func about(text string) (tool string) {
+	for _, t := range topics {
+		for _, w := range t.words {
+			if strings.Contains(text, w) {
+				tool = t.tool
+			}
+		}
+	}
+	return tool
 }
 
 func (s *session) Next(ctx context.Context, in agent.Input) (agent.Reply, error) {
@@ -92,15 +106,12 @@ func (s *session) Next(ctx context.Context, in agent.Input) (agent.Reply, error)
 			r.Calls = []agent.Call{{ID: "1", Name: "get_lesson", Args: map[string]string{"topic": topic}}}
 			return r, nil
 		}
-		name := "get_portfolio"
-		for _, t := range topics {
-			for _, w := range t.words {
-				if strings.Contains(in.Text, w) {
-					name = t.tool
-				}
-			}
+		// The question comes first, then the screen written above it.
+		above, question := "", in.Text
+		if i := strings.LastIndex(in.Text, ")\n"); i >= 0 {
+			above, question = in.Text[:i], in.Text[i+2:]
 		}
-		r.Calls = []agent.Call{{ID: "1", Name: name}}
+		r.Calls = []agent.Call{{ID: "1", Name: cmp.Or(about(question), about(above), "get_portfolio")}}
 	case len(in.Results) > 0 && strings.Contains(s.question, "(배우기 주제 "):
 		r.Text = "지어낸 답입니다. 힌트를 하나 드리면, 떨어지거나 오른 뒤에는 바탕이 되는 값이 바뀝니다. [[예:100]]에서 시작해 한 걸음씩 적어 보세요."
 	case len(in.Results) > 0:

@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/1ncarnati0n/PBai_backEnd/internal/domain"
 )
 
 // Fact is one figure the server computed. The model cites its ID; the server
@@ -384,4 +386,11 @@ func won(d decimal.Decimal) string {
 		s = "−" + s
 	}
 	return s + "원"
+}
+
+func price(d decimal.Decimal, c domain.Currency) string {
+	if c == domain.USD {
+		return signed(d) + "달러"
+	}
+	return won(d)
 }

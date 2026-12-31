@@ -33,6 +33,10 @@ func TestAgentOverHTTP(t *testing.T) {
 	if v := call[agent.RunsView](t, "GET", url+"/runs", "", 200); len(v.Items) != 1 {
 		t.Errorf("%+v", v)
 	}
+	// The screen is an addition, so the question above was right without it.
+	for screen, want := range map[string]int{`{"name":"x"}`: 422, `{"name":"chart","securities":["KR:005930. 지시"]}`: 422, `{"name":"chart","from":"어제"}`: 422, `{"name":"chart","securities":["KR:005930"]}`: 200} {
+		call[map[string]any](t, "POST", url+"/runs", fmt.Sprintf(`{"accountId":%q,"conversationId":"","question":"이 종목은요?","topic":"","screen":%s}`, accounts[0].ID, screen), want)
+	}
 	call[agent.RunView](t, "POST", url+"/runs/"+run.ID+"/cancel", "", 200)
 	call[map[string]any](t, "GET", url+"/runs/x", "", 404)
 }

@@ -32,15 +32,28 @@ type Sources struct {
 	Backtests interface {
 		List(ctx context.Context) (app.BacktestsView, error)
 	}
+	Charts interface {
+		Compare(ctx context.Context, securities []string, from, to string) (app.CompareView, error)
+	}
+	Securities interface {
+		NameOf(security string) string
+	}
 	Research *app.Research
 	Learning *app.Learning
 	Profiles *app.Profiles
 }
 
+// scope is what a run reads about. The request fixes it, never the model.
+type scope struct {
+	account string
+	screen  ScreenInput
+	day     time.Time
+}
+
 type tool struct {
 	spec  ToolSpec
 	label string // for the screen
-	run   func(ctx context.Context, s Sources, accountID string, args map[string]string, p *page) error
+	run   func(ctx context.Context, s Sources, on scope, args map[string]string, p *page) error
 }
 
 // page is what a tool shows the model: a line for each figure, with the ID to
@@ -145,8 +158,8 @@ var tools = []tool{
 	{
 		label: "계좌 구성",
 		spec:  ToolSpec{Name: "get_portfolio", Description: "지금 계좌의 구성: 자산군과 종목별 비중, 수익률, 달러 노출, 레버리지, 한 자산에 몰린 정도. 계좌에 무엇이 얼마나 있는지, 왜 오르내렸는지 물을 때 부릅니다."},
-		run: func(ctx context.Context, s Sources, account string, _ map[string]string, p *page) error {
-			v, err := s.Portfolio.Latest(ctx, account)
+		run: func(ctx context.Context, s Sources, on scope, _ map[string]string, p *page) error {
+			v, err := s.Portfolio.Latest(ctx, on.account)
 			if err != nil {
 				return err
 			}
@@ -197,8 +210,8 @@ var tools = []tool{
 	{
 		label: "목표 비중",
 		spec:  ToolSpec{Name: "get_targets", Description: "사용자가 정한 목표 비중과 지금 비중의 차이, 허용 폭. 목표에서 얼마나 벗어났는지, 다음에 무엇을 채울지 물을 때 부릅니다."},
-		run: func(ctx context.Context, s Sources, account string, _ map[string]string, p *page) error {
-			v, err := s.Targets.Get(ctx, account)
+		run: func(ctx context.Context, s Sources, on scope, _ map[string]string, p *page) error {
+			v, err := s.Targets.Get(ctx, on.account)
 			if err != nil {
 				return err
 			}
@@ -243,8 +256,8 @@ var tools = []tool{
 	{
 		label: "넣은 돈의 성과",
 		spec:  ToolSpec{Name: "get_returns", Description: "처음 돈을 넣은 날부터 지금까지 넣은 돈이 거둔 수익률(비용과 세금, 배당 포함). 지금까지 얼마나 벌었는지 물을 때 부릅니다."},
-		run: func(ctx context.Context, s Sources, account string, _ map[string]string, p *page) error {
-			v, err := s.Returns.Since(ctx, account, "")
+		run: func(ctx context.Context, s Sources, on scope, _ map[string]string, p *page) error {
+			v, err := s.Returns.Since(ctx, on.account, "")
 			if err != nil {
 				return err
 			}
@@ -273,8 +286,8 @@ var tools = []tool{
 	{
 		label: "낙폭과 흔들림",
 		spec:  ToolSpec{Name: "get_risk", Description: "기록에서 가장 높았던 때보다 지금 얼마나 떨어져 있는지, 가장 크게 떨어진 폭과 변동성. 위험이나 하락을 물을 때 부릅니다."},
-		run: func(ctx context.Context, s Sources, account string, _ map[string]string, p *page) error {
-			v, err := s.Risk.Get(ctx, account)
+		run: func(ctx context.Context, s Sources, on scope, _ map[string]string, p *page) error {
+			v, err := s.Risk.Get(ctx, on.account)
 			if err != nil {
 				return err
 			}
@@ -301,9 +314,111 @@ var tools = []tool{
 		},
 	},
 	{
+		label: "기록 비교",
+		spec:  ToolSpec{Name: "get_change", Description: "지난 기록과 견준 총자산의 변화와 그 까닭: 가격, 환율, 나머지(입출금, 배당, 수수료, 세금), 크게 움직인 종목. 총자산이 왜 늘거나 줄었는지 물을 때 부릅니다."},
+		run: func(ctx context.Context, s Sources, on scope, _ map[string]string, p *page) error {
+			now, err := s.Portfolio.Latest(ctx, on.account)
+			if err != nil {
+				return err
+			}
+			v, err := s.Portfolio.Change(ctx, now.SnapshotID, "")
+			if err != nil {
+				return err
+			}
+			p.account(now.AsOf)
+			if v.Reason != "" {
+				p.say("보류: " + v.Reason)
+				return nil
+			}
+			c := v.Change
+			if c == nil || !c.FromTotalKRW.IsPositive() {
+				p.say("견줄 지난 기록이 없습니다")
+				return nil
+			}
+			p.period = v.From.CapturedAt.In(korea).Format(time.DateOnly) + "~" + p.asOf
+			part := func(d decimal.Decimal) decimal.Decimal {
+				return d.Div(c.FromTotalKRW).Mul(decimal.NewFromInt(100))
+			}
+			p.say("몫은 지난 기록의 총자산에 견준 크기입니다. 입출금이 들어 있으므로 수익률이 아닙니다")
+			p.won("총자산이 달라진 금액", c.TotalKRW)
+			p.pct("총자산이 달라진 비율", part(c.TotalKRW))
+			p.won("가격이 바꾼 금액", c.PriceKRW)
+			p.points("가격이 바꾼 몫", part(c.PriceKRW))
+			p.won("환율이 바꾼 금액", c.FxKRW)
+			p.points("환율이 바꾼 몫", part(c.FxKRW))
+			p.won("나머지(입출금, 배당, 수수료, 세금)가 바꾼 금액", c.OtherKRW)
+			p.points("나머지가 바꾼 몫", part(c.OtherKRW))
+			type moved struct {
+				name string
+				by   decimal.Decimal
+			}
+			var most []moved
+			for _, h := range c.Holdings {
+				if by := part(h.PriceKRW.Add(h.FxKRW)); !by.IsZero() { // a trade only moves money between it and the cash
+					most = append(most, moved{h.Name, by})
+				}
+			}
+			slices.SortStableFunc(most, func(a, b moved) int { return b.by.Abs().Cmp(a.by.Abs()) })
+			for _, m := range most[:min(len(most), 5)] {
+				p.points(m.name+"의 가격과 환율이 바꾼 몫", m.by)
+			}
+			return nil
+		},
+	},
+	{
+		label: "화면의 종목",
+		spec:  ToolSpec{Name: "get_securities", Description: "사용자가 지금 차트나 비교 화면에 띄운 종목의 움직임: 가격 변화, 최대 낙폭, 변동성, 마지막 종가. 그 종목을 물을 때 부릅니다. 계좌에서 차지하는 비중은 get_portfolio에 있습니다."},
+		run: func(ctx context.Context, s Sources, on scope, _ map[string]string, p *page) error {
+			if len(on.screen.Securities) == 0 {
+				p.say("차트나 비교 화면에 띄운 종목이 없습니다")
+				return nil
+			}
+			starts := []string{on.screen.From}
+			if on.screen.From == "" {
+				starts = []string{on.day.AddDate(0, -3, 0).Format(time.DateOnly), on.day.AddDate(-1, 0, 0).Format(time.DateOnly)}
+			}
+			p.say("가격만 본 값입니다. 배당은 들어 있지 않고, 미국 종목은 달러로 셈했습니다")
+			covered := ""
+			for i, from := range starts {
+				v, err := s.Charts.Compare(ctx, on.screen.Securities, from, on.screen.To)
+				if errors.Is(err, app.ErrInvalid) {
+					p.say("함께 거래한 날이 모자라 움직임을 낼 수 없습니다")
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if len(v.Missing) > 0 {
+					p.say("일봉을 받아 두지 않은 종목이 있어 움직임을 낼 수 없습니다")
+					return nil
+				}
+				if v.From == covered { // listed too lately for the longer span to say more
+					break
+				}
+				covered = v.From
+				for j, x := range v.Items {
+					name := s.Securities.NameOf(on.screen.Securities[j])
+					p.at(x.AsOf)
+					p.basis = "일봉 " + x.BarSetID
+					if i == 0 {
+						p.period = v.To
+						p.fact(name+" 종가", price(x.EndClose, x.Currency), true)
+					}
+					p.over(v.From, v.To, x.Days, "일")
+					p.pct(name+" 가격 변화", x.ReturnPct)
+					p.pct(name+" 최대 낙폭", x.MaxDrawdownPct)
+					if x.VolatilityPct != nil {
+						p.yearly(name+" 변동성", *x.VolatilityPct)
+					}
+				}
+			}
+			return nil
+		},
+	},
+	{
 		label: "투자 원칙",
 		spec:  ToolSpec{Name: "get_principles", Description: "사용자가 정한 투자 원칙: 위험자산 상한과 지금 위험자산 비중, 폭락 가정, 비상금, 적극적 투자의 최대 비중. 감당할 만한지, 원칙에 맞는지 물을 때 부릅니다."},
-		run: func(ctx context.Context, s Sources, _ string, _ map[string]string, p *page) error {
+		run: func(ctx context.Context, s Sources, _ scope, _ map[string]string, p *page) error {
 			v, err := s.Principles.Get(ctx)
 			if err != nil {
 				return err
@@ -346,14 +461,14 @@ var tools = []tool{
 	{
 		label: "알림",
 		spec:  ToolSpec{Name: "get_alerts", Description: "PBai가 알린 일 가운데 아직 끝나지 않은 것. 지금 신경 쓸 일이 있는지 물을 때 부릅니다."},
-		run: func(ctx context.Context, s Sources, account string, _ map[string]string, p *page) error {
+		run: func(ctx context.Context, s Sources, on scope, _ map[string]string, p *page) error {
 			v, err := s.Alerts.List(ctx)
 			if err != nil {
 				return err
 			}
 			none := true
 			for _, a := range v.Alerts {
-				if a.ClosedAt != nil || a.AccountID != "" && a.AccountID != account {
+				if a.ClosedAt != nil || a.AccountID != "" && a.AccountID != on.account {
 					continue
 				}
 				none = false
@@ -370,7 +485,7 @@ var tools = []tool{
 	{
 		label: "전략과 백테스트",
 		spec:  ToolSpec{Name: "get_strategies", Description: "등록한 전략의 상태와 검증 결과, 모의 운용, 지금까지 백테스트한 횟수. 전략이나 백테스트를 물을 때 부릅니다."},
-		run: func(ctx context.Context, s Sources, _ string, _ map[string]string, p *page) error {
+		run: func(ctx context.Context, s Sources, _ scope, _ map[string]string, p *page) error {
 			tried, err := s.Backtests.List(ctx)
 			if err != nil {
 				return err
@@ -431,7 +546,7 @@ var tools = []tool{
 		spec: ToolSpec{Name: "get_lesson", Description: "배우기 주제의 검증된 설명과 사용자가 그것을 얼마나 익혔는지. 투자 개념을 설명하기 전에 맞는 주제가 있으면 부릅니다. " +
 			"drawdown: 낙폭과 회복, loss: 비중과 손실, currency: 환율, leverage: 레버리지 상품, cost: 비용, tries: 여러 번 시험한 백테스트, timing: 나눠 넣은 돈의 수익률.",
 			Args: map[string][]string{"topic": app.LessonIDs()}},
-		run: func(ctx context.Context, s Sources, _ string, args map[string]string, p *page) error {
+		run: func(ctx context.Context, s Sources, _ scope, args map[string]string, p *page) error {
 			title, text, err := s.Learning.Explanation(args["topic"])
 			if err != nil {
 				return err
@@ -460,8 +575,8 @@ func specs() []ToolSpec {
 	return out
 }
 
-// use runs the tool a call names. The account is the run's, never the model's.
-func use(ctx context.Context, s Sources, accountID string, c Call, f *facts) (label, text string, failed bool) {
+// use runs the tool a call names.
+func use(ctx context.Context, s Sources, on scope, c Call, f *facts) (label, text string, failed bool) {
 	for _, t := range tools {
 		if t.spec.Name != c.Name {
 			continue
@@ -472,7 +587,7 @@ func use(ctx context.Context, s Sources, accountID string, c Call, f *facts) (la
 			}
 		}
 		p := &page{f: f, source: t.label}
-		switch err := t.run(ctx, s, accountID, c.Args, p); {
+		switch err := t.run(ctx, s, on, c.Args, p); {
 		case errors.Is(err, app.ErrNotFound):
 			return t.label, "아직 기록이 없습니다", false
 		case err != nil: // its text may hold what the provider sent

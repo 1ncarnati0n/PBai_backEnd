@@ -81,10 +81,19 @@ type Step struct {
 }
 
 type AskInput struct {
-	AccountID      string `json:"accountId" minLength:"1"`
-	ConversationID string `json:"conversationId" maxLength:"64" doc:"Of an earlier run, to go on from it; empty starts anew"`
-	Question       string `json:"question" minLength:"1" maxLength:"2000"`
-	Topic          string `json:"topic" maxLength:"40" doc:"The lesson the user is on; its question goes along so that the agent can give a hint. May be empty"`
+	AccountID      string      `json:"accountId" minLength:"1"`
+	ConversationID string      `json:"conversationId" maxLength:"64" doc:"Of an earlier run, to go on from it; empty starts anew"`
+	Question       string      `json:"question" minLength:"1" maxLength:"2000"`
+	Topic          string      `json:"topic" maxLength:"40" doc:"The lesson the user is on; its question goes along so that the agent can give a hint. May be empty"`
+	Screen         ScreenInput `json:"screen,omitzero" doc:"What the user is looking at, so that the agent knows what \"this\" is. May be left out"`
+}
+
+// ScreenInput carries no figures: the tools read them again.
+type ScreenInput struct {
+	Name       string   `json:"name" enum:"today,watchlist,chart,compare,screener,holdings,underlyings,targets,returns,change,trend,classification,backtest,strategies,learning"`
+	Securities []string `json:"securities,omitempty" maxItems:"5" pattern:"^(KR|US):[A-Za-z0-9.-]{1,16}$" doc:"On the chart or being compared, such as KR:005930"`
+	From       string   `json:"from,omitempty" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"First day of the comparison; left out for the usual spans"`
+	To         string   `json:"to,omitempty" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$" doc:"Last day of the comparison"`
 }
 
 // Bodies of the events.
@@ -303,6 +312,9 @@ func (a *Agent) Ask(ctx context.Context, in AskInput) (RunView, error) {
 	if in.Question == "" || len([]rune(in.Question)) > maxQuestion {
 		return RunView{}, fmt.Errorf("%w: 질문은 1자에서 %d자까지입니다", app.ErrInvalid, maxQuestion)
 	}
+	if in.Screen.Name != "" && screens[in.Screen.Name] == "" {
+		return RunView{}, fmt.Errorf("%w: 모르는 화면입니다", app.ErrInvalid)
+	}
 	accounts, err := a.sources.Portfolio.Accounts(ctx)
 	if err != nil {
 		return RunView{}, err
@@ -341,7 +353,7 @@ func (a *Agent) Ask(ctx context.Context, in AskInput) (RunView, error) {
 				a.log.Error("could not note the question on a lesson", "err", err)
 			}
 		}
-		return a.answer(ctx, run, past, text, f)
+		return a.answer(ctx, run, scope{account: run.AccountID, screen: in.Screen, day: run.StartedAt.In(korea)}, past, text, f)
 	})
 }
 
@@ -451,7 +463,7 @@ func (a *Agent) name(ctx context.Context) (string, error) {
 	return p.Profile.Name, err
 }
 
-// compose is the text sent for a question: cleaned, with the lesson's question when there is one.
+// compose is the text sent for a question: cleaned, with the screen it was asked on and the lesson's question when there is one.
 func (a *Agent) compose(ctx context.Context, in AskInput, f *facts) (string, error) {
 	name, err := a.name(ctx)
 	if err != nil {
@@ -466,6 +478,18 @@ func (a *Agent) compose(ctx context.Context, in AskInput, f *facts) (string, err
 		f.allow(l.Question.Prompt)
 		text = fmt.Sprintf("(배우기 주제 %s '%s'. 푸는 문제: %s)\n\n%s", l.ID, l.Title, l.Question.Prompt, text)
 	}
+	if in.Screen.Name != "" {
+		look := "지금 보는 화면: " + screens[in.Screen.Name]
+		var names []string
+		for _, x := range in.Screen.Securities {
+			names = append(names, a.sources.Securities.NameOf(x))
+		}
+		if len(names) > 0 {
+			look += ". 화면의 종목: " + strings.Join(names, ", ")
+		}
+		f.allow(look)
+		text = "(" + look + ")\n" + text
+	}
 	return fmt.Sprintf("(오늘은 %s입니다)\n%s", a.now().In(korea).Format(time.DateOnly), text), nil
 }
 
@@ -475,7 +499,7 @@ var (
 )
 
 // answer runs the exchange to its end.
-func (a *Agent) answer(ctx context.Context, run domain.AgentRun, past []Turn, text string, f *facts) endBody {
+func (a *Agent) answer(ctx context.Context, run domain.AgentRun, on scope, past []Turn, text string, f *facts) endBody {
 	session := a.model.Start(Prompt{System: system, Tools: specs(), Past: past})
 	for _, t := range past {
 		if a.add(ctx, run.ID, domain.AgentSent, sentBody{"이전 대화", t.Question + "\n\n" + t.Answer}) != nil {
@@ -499,7 +523,7 @@ func (a *Agent) answer(ctx context.Context, run domain.AgentRun, past []Turn, te
 		case StopTools:
 			in = Input{}
 			for _, c := range reply.Calls {
-				label, text, failed := use(ctx, a.sources, run.AccountID, c, f)
+				label, text, failed := use(ctx, a.sources, on, c, f)
 				if a.add(ctx, run.ID, domain.AgentTool, sentBody{label, text}) != nil {
 					return fail("기록하지 못해 멈췄습니다")
 				}
