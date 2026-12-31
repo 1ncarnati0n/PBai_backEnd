@@ -167,6 +167,33 @@ func TestAHiddenShareThatWasSoldCanComeBack(t *testing.T) {
 }
 
 // A hidden share on the watchlist is held: proposing to buy it would be wrong.
+// The cap is worked out without it, and says so for as long as it is held.
+func TestTheCapSaysAHoldingIsHidden(t *testing.T) {
+	s, p := newPrinciples(t, mock.New()), answered()
+	accounts, err := s.portfolio.Accounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := s.Assess(ctx, p)
+	if err := s.portfolio.Hide(ctx, accounts[0].ID, domain.MarketKR, "005930"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.Assess(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Decision.State != Estimated || !strings.Contains(after.Decision.Reason, "숨긴 종목") {
+		t.Errorf("%+v", after.Decision)
+	}
+	for name, d := range map[string]decimal.Decimal{
+		"assets": before.RiskCap.AssetsKRW.Sub(after.RiskCap.AssetsKRW), "risky": before.RiskCap.RiskyKRW.Sub(after.RiskCap.RiskyKRW),
+	} {
+		if !d.Equal(*won(3_307_500)) {
+			t.Errorf("%s fell by %s", name, d)
+		}
+	}
+}
+
 func TestAHiddenShareIsNoCandidate(t *testing.T) {
 	s, id := newTargets(t, mock.New())
 	must(t)(s.portfolio.Capture(ctx, id))

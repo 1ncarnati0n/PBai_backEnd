@@ -296,6 +296,9 @@ func (s *Principles) brokerage(ctx context.Context) (brokerage, error) {
 		}
 		b.missing = append(b.missing, v.Quality.CashNotices()...)
 		b.estimated = append(b.estimated, v.Quality.FxNotices()...)
+		if v.Hidden.TotalKRW.IsPositive() {
+			b.estimated = append(b.estimated, "숨긴 종목은 금융자산과 위험자산에 세지 않았습니다")
+		}
 		b.total = b.total.Add(v.TotalKRW)
 		for _, h := range v.Holdings {
 			if !h.Defensive {
