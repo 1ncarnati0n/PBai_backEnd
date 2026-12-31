@@ -41,8 +41,8 @@ type ChartView struct {
 	Adjusted         bool            `json:"adjusted" doc:"Prices are adjusted for splits and the like; small cash dividends are not"`
 	AsOf             time.Time       `json:"asOf" doc:"When the bars were downloaded"`
 	IndicatorVersion string          `json:"indicatorVersion"`
-	Interval         domain.Interval `json:"interval" enum:"day,week,month"`
-	Bars             []ChartBar      `json:"bars" doc:"Oldest first. The first week or month may be partial, when the download began inside it"`
+	Interval         domain.Interval `json:"interval" enum:"day,week,month,year"`
+	Bars             []ChartBar      `json:"bars" doc:"Oldest first. The first week, month or year may be partial, when the download began inside it"`
 	SMA              []SMALine       `json:"sma"`
 	Indicators       []IndicatorView `json:"indicators" doc:"The requested indicators, in the requested order"`
 	FutureDates      []string        `json:"futureDates" doc:"Dates after the last bar for lines drawn ahead: weekdays, so holidays are not left out"`
@@ -82,7 +82,7 @@ type HeikinAshi struct {
 
 type ChartBar struct {
 	HeikinAshi HeikinAshi      `json:"heikinAshi" doc:"Synthetic OHLC computed after grouping bars by interval"`
-	Date       string          `json:"date" format:"date" doc:"Trading date in the market's own time zone; the first one of a week or month"`
+	Date       string          `json:"date" format:"date" doc:"Trading date in the market's own time zone; the first one of a week, month or year"`
 	Through    string          `json:"through" format:"date" doc:"Last trading date in the bar; the same as date for a daily bar"`
 	Open       decimal.Decimal `json:"open"`
 	High       decimal.Decimal `json:"high"`
@@ -92,7 +92,7 @@ type ChartBar struct {
 	// Against the bar before, which a price from an after-market session can end.
 	Change        *decimal.Decimal `json:"change" nullable:"true" doc:"close less the close of the bar before; null for the first bar"`
 	ChangeRatePct *decimal.Decimal `json:"changeRatePct" nullable:"true" doc:"change over the close of the bar before, in percent"`
-	Finished      bool             `json:"finished" doc:"False when the day, week or month was not over at asOf; indicators skip such a bar"`
+	Finished      bool             `json:"finished" doc:"False when the day, week, month or year was not over at asOf; indicators skip such a bar"`
 }
 
 type SMALine struct {

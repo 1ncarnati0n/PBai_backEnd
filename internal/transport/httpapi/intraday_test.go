@@ -16,9 +16,14 @@ import (
 func TestMinuteAndStreamAuth(t *testing.T) {
 	srv := newServer(t)
 	v := call[app.MinuteView](t, "GET", srv.URL+"/api/v1/minutes/US/AAPL", "", 200)
-	if len(v.Bars) != 120 || v.Provider != "mock" {
+	if len(v.Bars) != 200 || v.Provider != "mock" || v.Unit != 1 {
 		t.Fatal(len(v.Bars))
 	}
+	v = call[app.MinuteView](t, "GET", srv.URL+"/api/v1/minutes/US/AAPL?unit=60", "", 200)
+	if len(v.Bars) < 99 || v.Unit != 60 || v.Bars[1].At.Sub(v.Bars[0].At) != time.Hour {
+		t.Fatal(len(v.Bars), v.Unit)
+	}
+	call[any](t, "GET", srv.URL+"/api/v1/minutes/US/AAPL?unit=7", "", 422)
 	url := "ws" + srv.URL[4:] + "/api/v1/stream/trades"
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

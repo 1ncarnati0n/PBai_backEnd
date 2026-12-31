@@ -27,7 +27,7 @@ type BarSetInput struct {
 type ChartQuery struct {
 	Limit      int      `query:"limit" minimum:"1" maximum:"8000" doc:"Return at most this many bars after grouping, newest first for selection"`
 	Skip       int      `query:"skip" minimum:"0" maximum:"8000" doc:"Number of newest grouped bars to skip"`
-	Interval   string   `query:"interval" enum:"day,week,month" default:"day" doc:"Bars to build from the stored daily ones"`
+	Interval   string   `query:"interval" enum:"day,week,month,year" default:"day" doc:"Bars to build from the stored daily ones"`
 	Indicators []string `query:"indicator,explode" maxItems:"16" doc:"Repeat for each one: an id from the indicator list and its parameters, such as bb:20:2"`
 }
 

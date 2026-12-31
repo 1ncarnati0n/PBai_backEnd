@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,22 +18,30 @@ import (
 	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata"
 )
 
-func (p *Provider) Minutes(ctx context.Context, m domain.Market, code string) ([]domain.Minute, error) {
-	q := url.Values{"symbol": {code}, "interval": {"1m"}, "count": {"200"}, "adjusted": {"false"}}
-	var page struct {
-		Candles []candle `json:"candles"`
-	}
-	if err := p.get(ctx, "/api/v1/candles?"+q.Encode(), "", &page); err != nil {
-		return nil, err
-	}
-	var out []domain.Minute
-	for _, c := range page.Candles {
-		if c.Currency != m.Currency() || c.Open == nil || c.High == nil || c.Low == nil || c.Close == nil || c.Volume == nil {
-			return nil, marketdata.ErrUpstream
+func (p *Provider) Minutes(ctx context.Context, m domain.Market, code string, pages int) ([]domain.Minute, error) {
+	q := url.Values{"symbol": {code}, "interval": {"1m"}, "count": {strconv.Itoa(marketdata.MinutePage)}, "adjusted": {"false"}}
+	var out []domain.Minute // newest first, as Toss sends them
+	for range pages {
+		var page struct {
+			Candles []candle `json:"candles"`
+			Next    *string  `json:"nextBefore"`
 		}
-		out = append(out, domain.Minute{At: c.Time.UTC(), Open: *c.Open, High: *c.High, Low: *c.Low, Close: *c.Close, Volume: *c.Volume})
+		if err := p.get(ctx, "/api/v1/candles?"+q.Encode(), "", &page); err != nil {
+			return nil, err
+		}
+		for _, c := range page.Candles {
+			if c.Currency != m.Currency() || c.Open == nil || c.High == nil || c.Low == nil || c.Close == nil || c.Volume == nil {
+				return nil, marketdata.ErrUpstream
+			}
+			out = append(out, domain.Minute{At: c.Time.UTC(), Open: *c.Open, High: *c.High, Low: *c.Low, Close: *c.Close, Volume: *c.Volume})
+		}
+		if page.Next == nil || len(page.Candles) == 0 {
+			break
+		}
+		q.Set("before", *page.Next)
 	}
 	slices.Reverse(out)
+	// CheckMinutes also catches pages that overlap or do not move back.
 	return out, marketdata.CheckMinutes(out)
 }
 

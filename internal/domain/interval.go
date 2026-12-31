@@ -12,6 +12,7 @@ const (
 	Day   Interval = "day"
 	Week  Interval = "week"
 	Month Interval = "month"
+	Year  Interval = "year"
 )
 
 func (i Interval) OrDay() Interval {
@@ -28,17 +29,21 @@ func (i Interval) PerYear() int {
 		return 52
 	case Month:
 		return 12
+	case Year:
+		return 1
 	}
 	return 252
 }
 
-// start is the first calendar day of the bar holding day: itself, its Monday, or the first of its month.
+// start is the first calendar day of the bar holding day: itself, its Monday, or the first of its month or year.
 func (i Interval) start(day time.Time) time.Time {
 	switch i {
 	case Week:
 		return day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
 	case Month:
 		return day.AddDate(0, 0, 1-day.Day())
+	case Year:
+		return day.AddDate(0, 0, 1-day.YearDay())
 	}
 	return day
 }
@@ -49,6 +54,8 @@ func (i Interval) next(start time.Time) time.Time {
 		return start.AddDate(0, 0, 7)
 	case Month:
 		return start.AddDate(0, 1, 0)
+	case Year:
+		return start.AddDate(1, 0, 0)
 	}
 	return start.AddDate(0, 0, 1)
 }
@@ -83,10 +90,10 @@ type PeriodBar struct {
 }
 
 // Periods joins the daily bars into bars of the interval and reports whether
-// the last one could still change when the set was captured. A week or month
+// the last one could still change when the set was captured. A week, month or year
 // ends with its last weekday, so before a holiday it only counts as unfinished for longer.
 func (s BarSet) Periods(i Interval) ([]PeriodBar, bool, error) {
-	if i = i.OrDay(); i != Day && i != Week && i != Month {
+	if i = i.OrDay(); i != Day && i != Week && i != Month && i != Year {
 		return nil, false, fmt.Errorf("unknown interval %q", i)
 	}
 	unfinished, err := s.LastUnfinished()

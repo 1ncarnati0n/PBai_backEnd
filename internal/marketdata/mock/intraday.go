@@ -51,14 +51,14 @@ func synthetic(base decimal.Decimal, m domain.Market, t time.Time) decimal.Decim
 	return base.Mul(decimal.NewFromFloat(1 + delta)).Round(decimals)
 }
 
-func (p *Provider) Minutes(ctx context.Context, m domain.Market, code string) ([]domain.Minute, error) {
+func (p *Provider) Minutes(ctx context.Context, m domain.Market, code string, pages int) ([]domain.Minute, error) {
 	base, err := p.price(ctx, m, code)
 	if err != nil {
 		return nil, err
 	}
 	now := p.clock()
 	var out []domain.Minute
-	for i := 119; i >= 0; i-- {
+	for i := pages*marketdata.MinutePage - 1; i >= 0; i-- {
 		t := now.Truncate(time.Minute).Add(-time.Duration(i) * time.Minute)
 		end := t.Add(59 * time.Second)
 		if i == 0 {

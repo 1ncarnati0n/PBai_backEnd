@@ -15,11 +15,16 @@ import (
 	"github.com/1ncarnati0n/PBai_backEnd/internal/domain"
 )
 
+type MinuteInput struct {
+	SymbolInput
+	Unit int `query:"unit" enum:"1,3,5,10,15,30,60,120,240" default:"1" doc:"Minutes in a candle"`
+}
+
 type MinuteOutput struct{ Body app.MinuteView }
 
 func registerMinutes(api huma.API, d Deps) {
-	huma.Register(api, huma.Operation{OperationID: "getMinutes", Method: "GET", Path: "/api/v1/minutes/{market}/{code}", Summary: "Recent unadjusted one-minute candles, oldest first", Tags: []string{"charts"}}, func(ctx context.Context, in *SymbolInput) (*MinuteOutput, error) {
-		v, err := d.Intraday.Minutes(ctx, domain.Market(in.Market), in.Code)
+	huma.Register(api, huma.Operation{OperationID: "getMinutes", Method: "GET", Path: "/api/v1/minutes/{market}/{code}", Summary: "Recent unadjusted intraday candles, oldest first", Tags: []string{"charts"}}, func(ctx context.Context, in *MinuteInput) (*MinuteOutput, error) {
+		v, err := d.Intraday.Minutes(ctx, domain.Market(in.Market), in.Code, in.Unit)
 		if err != nil {
 			return nil, problem(ctx, err)
 		}

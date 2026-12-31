@@ -30,7 +30,7 @@ func TestPrivateCacheAndMinuteRequest(t *testing.T) {
 	defer server.Close()
 	r := New("test", "secret", dir)
 	r.base = server.URL
-	if _, err := r.Minutes(t.Context(), domain.MarketKR, "005930"); err != nil {
+	if _, err := r.Minutes(t.Context(), domain.MarketKR, "005930", 1); err != nil {
 		t.Fatal(err)
 	}
 	if f, err := os.Stat(r.cache); err != nil || f.Mode().Perm() != 0600 {

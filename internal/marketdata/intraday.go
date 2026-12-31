@@ -6,8 +6,16 @@ import (
 	"github.com/1ncarnati0n/PBai_backEnd/internal/domain"
 )
 
+// MinutePage is how many one-minute candles a provider sends at once, and MaxMinutes how many are kept.
+// shortcut: 30 pages are about two weeks of regular Korean hours; store them if longer ones are wanted.
+const (
+	MinutePage = 200
+	MaxMinutes = 30 * MinutePage
+)
+
 type MinuteReader interface {
-	Minutes(context.Context, domain.Market, string) ([]domain.Minute, error)
+	// Minutes reads the newest pages, oldest candle first. A provider without older ones sends fewer.
+	Minutes(ctx context.Context, m domain.Market, code string, pages int) ([]domain.Minute, error)
 }
 
 type Feed interface {
@@ -16,7 +24,7 @@ type Feed interface {
 }
 
 func CheckMinutes(bars []domain.Minute) error {
-	if len(bars) == 0 || len(bars) > 200 {
+	if len(bars) == 0 || len(bars) > MaxMinutes {
 		return ErrUpstream
 	}
 	for i, b := range bars {

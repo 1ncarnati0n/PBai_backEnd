@@ -16,7 +16,7 @@ import (
 	"github.com/1ncarnati0n/PBai_backEnd/internal/marketdata"
 )
 
-func (r *Reader) Minutes(ctx context.Context, m domain.Market, code string) ([]domain.Minute, error) {
+func (r *Reader) Minutes(ctx context.Context, m domain.Market, code string, _ int) ([]domain.Minute, error) {
 	if m != domain.MarketKR {
 		return nil, marketdata.ErrUnknownSymbol
 	}
