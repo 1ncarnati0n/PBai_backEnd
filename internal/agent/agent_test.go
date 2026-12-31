@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 
@@ -343,6 +345,44 @@ func TestWrongPeriodIsMendedOnceThenWithheld(t *testing.T) {
 	}
 }
 
+// Told only the cap, a model advised raising the loss one can bear, which the other limit would have stopped.
+func TestToolsSayWhatHoldsTheCap(t *testing.T) {
+	a, account := newAgent(t, &scripted{})
+	essential, loss, none := usd("2000000"), usd("10000000"), usd("0")
+	p := domain.Principles{MonthlyEssentialKRW: &essential, EmergencyMonths: 6, NearTermGoalsKRW: &none, MaxLossKRW: &loss, CrashPct: usd("50"), SatelliteMaxPct: usd("10"),
+		StrategyAutomation: "propose", StrategyIntervalMonths: 6}
+	for _, k := range domain.OutsideKinds {
+		p.OutsideAccounts = append(p.OutsideAccounts, domain.OutsideAccount{Kind: k, Held: domain.HeldNone})
+	}
+	if _, err := a.sources.Principles.Save(ctx, 0, p, true); err != nil {
+		t.Fatal(err)
+	}
+	v, err := a.sources.Portfolio.Latest(ctx, account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := domain.Targets{BandPct: usd("5"), Lines: []domain.TargetLine{{ID: domain.TargetCash, Pct: usd("20")}, {ID: v.Underlyings.Groups[0].ID, Pct: usd("80")}}}
+	if _, err := a.sources.Targets.Save(ctx, account.ID, 0, set, true); err != nil {
+		t.Fatal(err)
+	}
+	f, sent := newFacts(), ""
+	for _, name := range []string{"get_principles", "get_targets"} {
+		_, text, failed := use(ctx, a.sources, account.ID, Call{Name: name}, f)
+		if failed {
+			t.Fatal(text)
+		}
+		sent += text
+	}
+	for _, want := range []string{"| 위험자산 상한 | 51.43%", "| 상한을 넘은 폭 | 31.65%p", "떼어 두고 남는 비율 | 69.13%", "감당할 손실로 본 비율 | 51.43%", "작은 쪽", "| 목표대로 채웠을 때 위험자산 비중 | 80%"} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("no %q in\n%s", want, sent)
+		}
+	}
+	if last := f.list[len(f.list)-1].Basis; !strings.Contains(last, "목표 1판") || !strings.Contains(last, "투자 원칙 1판") {
+		t.Error(last)
+	}
+}
+
 // Every figure a tool gives says what it covers and what it came from.
 func TestEveryFigureHasABasis(t *testing.T) {
 	a, account := newAgent(t, &scripted{})
@@ -354,6 +394,9 @@ func TestEveryFigureHasABasis(t *testing.T) {
 		for _, y := range f.list {
 			if !y.tagged || y.Basis == "" && y.Label != "서로 다른 조건으로 돌린 백테스트" {
 				t.Errorf("%s: %+v", x.spec.Name, y)
+			}
+			if last, _ := utf8.DecodeLastRuneInString(y.Value); y.Unit == "" && !unicode.IsDigit(last) { // the model then adds the unit once more: 667일일
+				t.Errorf("%s: no unit for %s", x.spec.Name, y.Value)
 			}
 		}
 	}

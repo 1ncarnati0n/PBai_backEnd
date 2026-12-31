@@ -74,7 +74,11 @@ func unitOf(value string) string {
 		_, n := utf8.DecodeRuneInString(value[i:])
 		i += n
 	}
-	return unitName(strings.TrimLeft(value[max(i, 0):], " 일이삼사오육륙칠팔구십백천만억조"))
+	rest := value[max(i, 0):]
+	if rest == "일" { // days, not the numeral
+		return rest
+	}
+	return unitName(strings.TrimLeft(rest, " 일이삼사오육륙칠팔구십백천만억조"))
 }
 
 func unitName(s string) string {
@@ -127,6 +131,7 @@ var (
 	bracketRE = regexp.MustCompile(`\[\[[^\[\]]*\]\]`)
 	surelyRE  = regexp.MustCompile(`[,.]|\p{Nd}{5,}`)
 	longRE    = regexp.MustCompile(`\p{Nd}{5,}`)
+	roundRE   = regexp.MustCompile(`^(?:1[0,]*)?[\s십백천만억조]*(?:원|달러)$`)
 	dateRE    = regexp.MustCompile(`^\p{Nd}{4}-\p{Nd}{2}(?:-\p{Nd}{2})?$`)
 	// Runs of digits as long as an account or a phone number, and mail addresses.
 	secretRE = regexp.MustCompile(`\p{Nd}[\p{Nd}\-]{6,}\p{Nd}|[\w.+-]+@[\w-]+\.[\w.-]+`)
@@ -139,6 +144,9 @@ var notUnit = map[string]string{"백": "테", "조": "건합정", "만": "큼", 
 func find(re *regexp.Regexp, s string) [][]int {
 	return slices.DeleteFunc(re.FindAllStringIndex(s, -1), func(m []int) bool {
 		x := s[m[0]:m[1]]
+		if roundRE.MatchString(x) && strings.HasPrefix(strings.TrimLeft(s[m[1]:], " "), "단위") { // 만 원 단위: what to round to
+			return true
+		}
 		before, _ := utf8.DecodeLastRuneInString(s[:m[0]])
 		after, _ := utf8.DecodeRuneInString(s[m[1]:])
 		if !strings.ContainsFunc(x, unicode.IsDigit) { // 하지만 원칙은, 만일 원하면

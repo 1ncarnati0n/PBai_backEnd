@@ -204,6 +204,7 @@ var tools = []tool{
 				p.say("목표 비중을 아직 정하지 않았습니다")
 				return nil
 			}
+			p.basis += fmt.Sprintf(" · 목표 %d판", v.Version)
 			p.points("허용 폭", v.Targets.BandPct)
 			if !p.decided(v.Decision) {
 				return nil
@@ -220,6 +221,15 @@ var tools = []tool{
 				p.pct(name+" 지금", l.CurrentPct)
 				p.points(name+" 차이", l.DriftPct)
 				p.say(name + ": " + map[string]string{"within": "허용 폭 안", "over": "허용 폭보다 많음", "under": "허용 폭보다 적음"}[string(l.State)])
+			}
+			if v.Cap.TargetRiskyPct != nil {
+				x, err := s.Principles.Get(ctx)
+				if err != nil {
+					return err
+				}
+				p.basis += fmt.Sprintf(" · 투자 원칙 %d판", x.Version)
+				p.pct("목표대로 채웠을 때 위험자산 비중", *v.Cap.TargetRiskyPct)
+				p.pct("위험자산 상한", *v.Cap.CapPct)
 			}
 			if v.Cap.Over {
 				p.say("이 목표대로 채우면 투자 원칙의 위험자산 상한을 넘습니다")
@@ -318,12 +328,15 @@ var tools = []tool{
 			c := v.Assessment.RiskCap
 			p.pct("위험자산 상한", c.CapPct)
 			p.pct("지금 위험자산 비중", c.RiskyPct)
-			p.pct("꼭 필요한 돈을 뺀 나머지의 비중", c.CapacityPct)
-			p.pctIf("견딜 손실로 본 상한", c.TolerancePct)
-			p.won("상한까지 채웠을 때 폭락의 손실", c.CrashLossKRW)
 			if c.Over {
-				p.say("지금 위험자산이 상한을 넘었습니다")
+				p.points("상한을 넘은 폭", c.RiskyPct.Sub(c.CapPct))
 			}
+			p.pct("비상금과 3년 안에 쓸 돈을 떼어 두고 남는 비율", c.CapacityPct)
+			p.pctIf("감당할 손실로 본 비율", c.TolerancePct)
+			if c.TolerancePct != nil {
+				p.say("위험자산 상한은 바로 위 두 비율 가운데 작은 쪽입니다. 작은 쪽을 올려도 다른 쪽보다 높아지지 않습니다")
+			}
+			p.won("상한까지 채웠을 때 폭락의 손실", c.CrashLossKRW)
 			return nil
 		},
 	},

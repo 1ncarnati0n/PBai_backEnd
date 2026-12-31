@@ -41,6 +41,8 @@ func TestCheckRemovesFiguresWithoutEvidence(t *testing.T) {
 		"하지만 원칙은 두고, 만일 원하면 이 일이 원래대로":     "하지만 원칙은 두고, 만일 원하면 이 일이 원래대로",
 		"2 백테스트, 3 조건, 2 엔비디아, 4 배당":       "2 백테스트, 3 조건, 2 엔비디아, 4 배당",
 		"98,765 백테스트":                      "<빠짐>테스트",
+		"만 원 단위, 1,000원 단위, 100만원 단위로":     "만 원 단위, 1,000원 단위, 100만원 단위로",
+		"3,900만 원 단위, 삼천만 원 단위, 만 원짜리":     "<빠짐> 단위, <빠짐> 단위, <빠짐>짜리",
 		"2026-12-24에 3개월, S&P 500, 12월 5일": "2026-12-24에 3개월, S&P 500, 12월 5일",
 	} {
 		got, removed := f.check(in)
@@ -62,6 +64,13 @@ func TestCleanHidesAmountsAndIdentity(t *testing.T) {
 	}
 	if a, removed := f.check("[[F1]]은 20%입니다"); len(removed) != 0 || show(a) != "<fact 3,000만 원>은 20%입니다" {
 		t.Errorf("%s %v", show(a), removed)
+	}
+}
+
+// A unit to round to is no amount; hidden, it made the question unreadable.
+func TestCleanKeepsRoundingUnits(t *testing.T) {
+	if got := newFacts().clean("총자산을 만 원 단위로, 500만 원 단위로 말해 주세요", ""); got != "총자산을 만 원 단위로, [[F1]] 단위로 말해 주세요" {
+		t.Error(got)
 	}
 }
 
