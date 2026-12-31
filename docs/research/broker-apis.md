@@ -29,7 +29,7 @@
 | 엔드포인트 | 용도 | 비고 |
 |---|---|---|
 | `POST /oauth2/token` | client_credentials 토큰 | form 전송. `expires_in` 기본값 86400, 최소 120초로 보정. 만료 60초 전에 갱신 |
-| `GET /api/v1/accounts` | 계좌 목록 | `accountNo`, `accountSeq`, `accountType` |
+| `GET /api/v1/accounts` | 계좌 목록. 종합매매(`BROKERAGE`) 계좌만 준다. 연금저축 같은 다른 종류는 명세에 이름만 있다(1.2.32, 2026-12-31 확인) | `accountNo`, `accountSeq`, `accountType` |
 | `GET /api/v1/holdings` | 보유 종목 | 헤더 `X-Tossinvest-Account`. 응답은 통화별 합계(krw/usd)와 `items` |
 | `GET /api/v1/buying-power?currency=` | 통화별 매수가능 | `cashBuyingPower`. KRW와 USD를 각각 호출 |
 | `GET /api/v1/exchange-rate` | USD/KRW | `midRate`를 먼저 읽고 없으면 `rate` |

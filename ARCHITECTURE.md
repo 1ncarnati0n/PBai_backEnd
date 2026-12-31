@@ -96,6 +96,7 @@ contracts/  openapi.json(백엔드가 생성, 프론트가 복사) · ws/*.schem
 | 종목 키 | `(market: KR\|US, code)`. 국내 코드는 문자열이고 앞자리 0과 영문 혼합(`0101N0`)을 보존한다. KIS 거래소 코드(NAS/NYS/AMS 등)는 KIS 어댑터 안에서만 쓴다 |
 | 통화 판정 | 공급자의 `marketCountry` · `currency` 필드를 먼저 쓴다. "6자리 숫자면 원화" 추정은 쓰지 않는다(영문 혼합 코드를 달러로 오분류함) |
 | 분류 | 운용사 접두와 해외 키워드 규칙은 코드가 아니라 데이터 테이블로 둔다. 수동 지정이 먼저다. **분류는 읽을 때 적용하고 스냅샷은 바꾸지 않는다** |
+| 숨긴 종목 | 사용자가 계산에서 뺀 보유 종목이다. 분류처럼 **읽을 때 적용하고 스냅샷은 바꾸지 않는다**. 합계 · 비중 · 목표 · 성과 · 위험 · 알림 · AI에서 모두 빠진다. 거래 기록에서는 계좌 밖에 둔 것으로 읽는다. 응답의 `hidden`이 무엇을 얼마나 뺐는지 늘 알린다 |
 | 금액 | `shopspring/decimal`. 전송은 십진 문자열과 통화 쌍. 반올림은 은행가 반올림(`RoundBank`)으로 이전 테스트 기댓값과 맞춘다. 통계 값(변동성, 상관 등)은 float64로 나눈다 |
 | 결측 | 결측은 `null`이고 0이 아니다. 실제 0원은 정상값이다 |
 | 시간 | 일봉 키는 timestamp가 아니라 **현지 거래일**(`YYYY-MM-DD`)이다. 토스는 미국 일봉을 현지 자정의 KST 시각으로 적어서, 같은 거래일이어도 서머타임에 따라 시각이 13:00과 14:00으로 바뀐다. 분봉은 UTC 초다. 화면은 KST로 표시하고 미국 종목은 현지 시각을 함께 보인다 |
@@ -308,6 +309,7 @@ Provider ─수집─▶ Snapshot(불변, ID) ─읽기─▶ 분류 적용(수�
 | 읽기 | `GET /api/v1/snapshots/{id}/analytics`, `GET /api/v1/accounts/{account}/analytics/latest` | 없음 | 없음 |
 | 가정 | `POST /api/v1/snapshots/{id}/analytics` 본문의 `assumptions`(예: 360750을 `krw_hedged_global`로). 브라우저는 GET에 본문을 보내지 못해 POST로 한다 | 없음 | 없음. 응답이 적용한 가정을 되돌려 원본과 구분한다 |
 | 수동 분류 | `PUT` · `DELETE /api/v1/classifications/{market}/{code}`, 목록은 `GET /api/v1/classifications` | 없음 | 분류 행. 스냅샷은 바뀌지 않는다 |
+| 숨기기 · 다시 포함 | `PUT` · `DELETE /api/v1/accounts/{account}/hidden/{market}/{code}`, 목록은 분석 응답의 `hidden` | 없음 | 숨긴 종목 행. 스냅샷은 바뀌지 않는다 |
 
 - 계좌 ID는 `GET /api/v1/accounts`로 안다. 서버가 시작할 때 공급자의 계좌를 등록한다. 수집 응답은 새 스냅샷의 분석 결과를 그대로 돌려준다.
 - `GET /api/v1/portfolio`는 첫 계좌의 최신 스냅샷을 읽는다. 저장된 것이 없을 때만 한 번 수집한다.

@@ -42,9 +42,8 @@ func held(m domain.Market, code, qty, won string) HoldingMetric {
 	return HoldingMetric{Market: m, Code: code, Quantity: d(qty), EvaluationKRW: d(won)}
 }
 
-// One account with every kind of move: what the record and the closes say must
-// explain the whole of today's total, to the won.
-func TestMovesAddUp(t *testing.T) {
+// everyMove is one account with every kind of move.
+func everyMove() (booked, valued []domain.Transaction, account Analytics, end time.Time) {
 	const in, out, buy, sell = domain.TxSecurityIn, domain.TxSecurityOut, domain.TxBuy, domain.TxSell
 	rows := []domain.Transaction{
 		moveRow(domain.TxDeposit, "2025-01-02", "", "", "10000000", ""),
@@ -74,18 +73,22 @@ func TestMovesAddUp(t *testing.T) {
 	rows[19].Tax, rows[21].Tax = d("1.5"), d("7700")
 	slices.Reverse(rows)
 	// Cash 6,862,200 won and 1,010.5 dollars at 1,200 a dollar.
-	total := d("10738800")
-	account := Analytics{Holdings: []HoldingMetric{held(domain.MarketUS, "SPLT", "25", "1200000"), held(domain.MarketKR, "000001", "120", "1320000"), held(domain.MarketUS, "GIFT", "2", "144000")}}
+	account = Analytics{TotalKRW: d("10738800"), Holdings: []HoldingMetric{held(domain.MarketUS, "SPLT", "25", "1200000"), held(domain.MarketKR, "000001", "120", "1320000"), held(domain.MarketUS, "GIFT", "2", "144000")}}
 	closes := map[string]string{"0000012025-05-10": "10000", "GIFT2025-07-01": "50", "SPLT2025-08-01": "30"}
-	end := time.Date(2025, 12, 24, 0, 0, 0, 0, time.UTC)
-	booked, valued := BookMoves(rows, account.Holdings, end, func(t domain.Transaction) *decimal.Decimal {
+	end = time.Date(2025, 12, 24, 0, 0, 0, 0, time.UTC)
+	booked, valued = BookMoves(rows, account.Holdings, end, func(t domain.Transaction) *decimal.Decimal {
 		v, ok := closes[t.Code+t.Date]
 		if !ok {
 			return nil
 		}
 		return ptr(d(v))
 	})
+	return booked, valued, account, end
+}
 
+// What the record and the closes say must explain the whole of today's total, to the won.
+func TestMovesAddUp(t *testing.T) {
+	booked, valued, account, end := everyMove()
 	l := ComputeLedger(booked, end)
 	eq(t, "paid in", l.Total.PaidInKRW, "10110000") // the gift: 2 at 50 dollars of 1,100
 	eq(t, "withdrawn", l.Total.WithdrawnKRW, "165000")
@@ -93,7 +96,7 @@ func TestMovesAddUp(t *testing.T) {
 	if l.UnpricedMoves+l.Unconverted != 0 || len(valued) != 2 || len(Flows(booked, end, time.UTC)) != 3 {
 		t.Errorf("gaps: %+v, valued %v", l, valued)
 	}
-	s, unconverted, unknown := SplitRest(booked, time.Time{}, end, total)
+	s, unconverted, unknown := SplitRest(booked, time.Time{}, end, account.TotalKRW)
 	s.Attribute(booked, time.Time{}, end, d("1200"), OpeningMarks(account))
 	if unconverted+unknown+s.Unmatched != 0 || !s.RestKRW.IsZero() {
 		t.Errorf("unexplained: %+v, %d, %d", s, unconverted, unknown)

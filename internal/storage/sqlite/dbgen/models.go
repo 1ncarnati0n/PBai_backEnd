@@ -139,6 +139,14 @@ type ConcentrationLimit struct {
 	UpdatedAt  string
 }
 
+type HiddenHolding struct {
+	AccountID string
+	Market    string
+	Code      string
+	Name      string
+	HiddenAt  string
+}
+
 type HistorySet struct {
 	ID         string
 	Key        string

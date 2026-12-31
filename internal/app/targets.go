@@ -368,7 +368,7 @@ func (s *Targets) candidates(ctx context.Context, p PortfolioView) ([]TargetCand
 	}
 	var result []TargetCandidate
 	for _, w := range items {
-		if slices.ContainsFunc(p.Holdings, func(h analytics.HoldingMetric) bool { return w.Market == h.Market && w.Code == h.Code }) {
+		if slices.ContainsFunc(slices.Concat(p.Holdings, p.Hidden.Holdings), func(h analytics.HoldingMetric) bool { return w.Market == h.Market && w.Code == h.Code }) {
 			continue
 		}
 		k := classify.KeyOf(w.Market, w.Code)

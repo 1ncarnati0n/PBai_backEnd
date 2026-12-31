@@ -98,8 +98,8 @@ func (s *Portfolio) Change(ctx context.Context, id, fromID string) (ChangeView, 
 		return out, nil
 	}
 	c := analytics.ComputeChange(
-		analytics.Side{Snapshot: from, Analytics: a.Analytics, Groups: a.Underlyings.Groups},
-		analytics.Side{Snapshot: to, Analytics: b.Analytics, Groups: b.Underlyings.Groups},
+		analytics.Side{Snapshot: a.kept, Analytics: a.Analytics, Groups: a.Underlyings.Groups},
+		analytics.Side{Snapshot: b.kept, Analytics: b.Analytics, Groups: b.Underlyings.Groups},
 	)
 	out.State, out.Change = "compared", &c
 	return out, nil

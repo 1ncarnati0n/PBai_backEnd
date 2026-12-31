@@ -45,7 +45,7 @@ func (s *Risk) Get(ctx context.Context, accountID string) (RiskView, error) {
 	if len(chosen) < 2 {
 		return withhold("온전한 기록이 이틀 치 이상 쌓이면 계산합니다")
 	}
-	points := make([]analytics.Valued, len(chosen))
+	points, views := make([]analytics.Valued, len(chosen)), make([]PortfolioView, len(chosen))
 	for i, x := range chosen {
 		snap, err := port.store.Snapshot(ctx, x.ID)
 		if err != nil {
@@ -55,6 +55,7 @@ func (s *Risk) Get(ctx context.Context, accountID string) (RiskView, error) {
 		if err != nil {
 			return RiskView{}, err
 		}
+		views[i] = p
 		points[i] = analytics.Valued{At: snap.CapturedAt, Date: snap.CapturedAt.In(korea).Format(time.DateOnly), KRW: p.TotalKRW}
 	}
 	first, last := points[0].At, points[len(points)-1].At
@@ -63,6 +64,7 @@ func (s *Risk) Get(ctx context.Context, accountID string) (RiskView, error) {
 	if err != nil {
 		return RiskView{}, err
 	}
+	r = r.aside(views...)
 	_, unconverted, unknown := analytics.SplitRest(r.rows, first, last, decimal.Zero)
 	switch {
 	case unconverted > 0:

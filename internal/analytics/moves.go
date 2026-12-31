@@ -35,8 +35,8 @@ func securityKey(t domain.Transaction) classify.Key {
 //
 // A move that fits none, or has no price, stays as it is and counts as unknown.
 // asOf is the time of the holdings, which can be older than the last rows.
-// valued has the booking time of each move that rests on a close.
-func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, asOf time.Time, closeOn func(domain.Transaction) *decimal.Decimal) (booked []domain.Transaction, valued []time.Time) {
+// valued has the moves that rest on a close, as the provider gave them.
+func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, asOf time.Time, closeOn func(domain.Transaction) *decimal.Decimal) (booked, valued []domain.Transaction) {
 	type lot struct {
 		row int
 		qty decimal.Decimal
@@ -73,7 +73,7 @@ func BookMoves(rows []domain.Transaction, holdings []HoldingMetric, asOf time.Ti
 		qty := *rows[i].Quantity
 		worth := price.Mul(qty)
 		instead[i] = []domain.Transaction{as(i, trade, qty, worth), as(i, cash, qty, worth)}
-		valued = append(valued, *rows[i].At)
+		valued = append(valued, rows[i])
 	}
 	// The price of new shares is near what they trade for: less than half is a
 	// fee, more than twice is for more shares than these.

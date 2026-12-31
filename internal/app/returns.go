@@ -69,6 +69,7 @@ func (s *Returns) Since(ctx context.Context, accountID, benchmark string) (Retur
 	if err != nil {
 		return ReturnsView{}, err
 	}
+	r = r.aside(snap)
 	g := gain(snap, r)
 	v := ReturnsView{AsOf: snap.AsOf, Decision: g.Decision, Pending: analytics.Pending(r.rows)}
 	withhold := func(reason string) (ReturnsView, error) {
@@ -171,14 +172,19 @@ func (s *Returns) Rest(ctx context.Context, id, fromID string) (RestView, error)
 		}
 		return RestView{Decision: Decision{State: Withheld, Reason: reason}}, nil
 	}
-	snap, err := s.ledger.portfolio.Snapshot(ctx, id, nil)
+	from, err := s.ledger.portfolio.Snapshot(ctx, c.From.SnapshotID, nil)
 	if err != nil {
 		return RestView{}, err
 	}
-	_, r, err := s.ledger.read(ctx, snap.AccountID)
+	to, err := s.ledger.portfolio.Snapshot(ctx, id, nil)
 	if err != nil {
 		return RestView{}, err
 	}
+	_, r, err := s.ledger.read(ctx, to.AccountID)
+	if err != nil {
+		return RestView{}, err
+	}
+	r = r.aside(from, to)
 	split, unconverted, unknown := analytics.SplitRest(r.rows, c.From.CapturedAt, c.To.CapturedAt, c.Change.OtherKRW)
 	var missing []string
 	if missingBooking(r.rows, c.From.CapturedAt, c.To.CapturedAt) {

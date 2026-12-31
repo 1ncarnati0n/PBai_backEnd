@@ -200,6 +200,20 @@ func TestNothingPrivateGoesOut(t *testing.T) {
 	}
 }
 
+// A share the user hid is in no figure; the model learns only that some are left out.
+func TestHiddenSharesAreOnlyCounted(t *testing.T) {
+	m := &scripted{}
+	m.replies = []func(context.Context, Input) (Reply, error){calls("get_portfolio"), says("네")}
+	a, account := newAgent(t, m)
+	if err := a.sources.Portfolio.Hide(ctx, account.ID, domain.MarketUS, "NVDA"); err != nil {
+		t.Fatal(err)
+	}
+	ask(t, a, AskInput{AccountID: account.ID, Question: "어때요?"})
+	if sent := m.sent(); !strings.Contains(sent, "숨긴 종목 1개") || strings.Contains(sent, "NVIDIA") || !strings.Contains(sent, "Microsoft") {
+		t.Errorf("%s", sent)
+	}
+}
+
 func TestAnswerWithoutEvidenceIsMendedOnceThenRemoved(t *testing.T) {
 	m := &scripted{}
 	m.replies = []func(context.Context, Input) (Reply, error){

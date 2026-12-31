@@ -53,7 +53,16 @@ func Flows(rows []domain.Transaction, asOf time.Time, zone *time.Location) []Flo
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Flow) int { return a.At.Compare(b.At) })
-	return out
+	// What came and went at one moment was never in the account.
+	var net []Flow
+	for _, f := range out {
+		if n := len(net); n > 0 && net[n-1].At.Equal(f.At) {
+			net[n-1].KRW = net[n-1].KRW.Add(f.KRW)
+		} else {
+			net = append(net, f)
+		}
+	}
+	return slices.DeleteFunc(net, func(f Flow) bool { return f.KRW.IsZero() })
 }
 
 // MoneyReturn is the money-weighted return: the one rate at which the flows

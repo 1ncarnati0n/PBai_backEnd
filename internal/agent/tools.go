@@ -154,6 +154,9 @@ var tools = []tool{
 			for _, n := range v.Quality.Notices {
 				p.say("주의: " + n)
 			}
+			if n := len(v.Hidden.Holdings); n > 0 {
+				p.say(fmt.Sprintf("주의: 사용자가 숨긴 종목 %d개는 모든 숫자에서 뺐습니다", n))
+			}
 			p.won("총자산", v.TotalKRW)
 			p.won("평가손익", v.ProfitLossKRW)
 			p.pct("산 값에 견준 평가수익률", v.ProfitLossRatePct)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,6 +57,9 @@ type Store interface {
 	PutConcentrationLimit(ctx context.Context, underlying string, maxPct decimal.Decimal, at time.Time) error
 	DeleteConcentrationLimit(ctx context.Context, underlying string) error
 	ConcentrationLimits(ctx context.Context) (map[string]decimal.Decimal, error)
+	HideHolding(ctx context.Context, accountID string, x domain.Security, at time.Time) error
+	UnhideHolding(ctx context.Context, accountID string, m domain.Market, code string) error
+	HiddenHoldings(ctx context.Context, accountID string) ([]domain.Security, error)
 }
 
 // RulesVersion names the rules account figures are computed with.
@@ -73,6 +77,16 @@ type PortfolioView struct {
 	Concentration analytics.Concentration `json:"concentration" doc:"Underlyings over the limits the user set"`
 	Underlyings   analytics.Underlyings   `json:"underlyings" doc:"The holdings grouped by what they follow"`
 	Gates         Gates                   `json:"gates"`
+	Hidden        Hidden                  `json:"hidden"`
+
+	kept domain.Snapshot // the snapshot without what is hidden
+}
+
+// Hidden is what the user left out of every other figure of a view.
+type Hidden struct {
+	Holdings []analytics.HoldingMetric `json:"holdings" doc:"Weights are of wholeKrw; quantity 0 when not held at that time"`
+	TotalKRW decimal.Decimal           `json:"totalKrw"`
+	WholeKRW decimal.Decimal           `json:"wholeKrw" doc:"The account's total with them"`
 }
 
 type Portfolio struct {
@@ -224,6 +238,26 @@ func (s *Portfolio) Unfollow(ctx context.Context, m domain.Market, code string) 
 	return s.store.DeleteUnderlying(ctx, k.Market, k.Code)
 }
 
+// Hide leaves a holding out of the account's figures. Stored snapshots do not change; every later read applies it.
+func (s *Portfolio) Hide(ctx context.Context, accountID string, m domain.Market, code string) error {
+	snap, err := s.store.LatestSnapshot(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	k := classify.KeyOf(m, code)
+	i := slices.IndexFunc(snap.Holdings, func(h domain.Holding) bool { return classify.KeyOf(h.Market, h.Code) == k })
+	if i < 0 {
+		return fmt.Errorf("%w: 갖고 있지 않은 종목은 숨길 수 없습니다", ErrInvalid)
+	}
+	return s.store.HideHolding(ctx, accountID, domain.Security{Market: k.Market, Code: k.Code, Name: snap.Holdings[i].Name}, s.now())
+}
+
+// Unhide counts the holding again.
+func (s *Portfolio) Unhide(ctx context.Context, accountID string, m domain.Market, code string) error {
+	k := classify.KeyOf(m, code)
+	return s.store.UnhideHolding(ctx, accountID, k.Market, k.Code)
+}
+
 // maxLimitPct leaves room for leverage: gross exposure can pass 100%.
 var maxLimitPct = decimal.NewFromInt(500)
 
@@ -243,7 +277,7 @@ func (s *Portfolio) RemoveConcentrationLimit(ctx context.Context, underlying str
 	return s.store.DeleteConcentrationLimit(ctx, underlying)
 }
 
-// view applies assumptions > manual > name rules, then computes.
+// view applies assumptions > manual > name rules, leaves out what is hidden, then computes.
 func (s *Portfolio) view(ctx context.Context, snap domain.Snapshot, assumptions []domain.AssignedClassification) (PortfolioView, error) {
 	held := map[classify.Key]bool{}
 	for _, h := range snap.Holdings {
@@ -294,12 +328,35 @@ func (s *Portfolio) view(ctx context.Context, snap domain.Snapshot, assumptions 
 	if err != nil {
 		return PortfolioView{}, err
 	}
+	out, err := s.store.HiddenHoldings(ctx, snap.AccountID)
+	if err != nil {
+		return PortfolioView{}, err
+	}
+	var sold []domain.Holding // listed all the same: the record still has its trades
+	gone := map[classify.Key]bool{}
+	for _, x := range out {
+		k := classify.KeyOf(x.Market, x.Code)
+		if gone[k] = true; !held[k] {
+			sold = append(sold, domain.Holding{Market: x.Market, Code: x.Code, Name: x.Name, Currency: x.Market.Currency()})
+		}
+	}
+	snap.Holdings = slices.Concat(snap.Holdings, sold) // a copy: the callers of one capture share the snapshot
 	a := analytics.Compute(snap, overrides)
+	hidden := Hidden{Holdings: []analytics.HoldingMetric{}, WholeKRW: a.TotalKRW}
+	if len(gone) > 0 {
+		for _, h := range a.Holdings {
+			if gone[classify.KeyOf(h.Market, h.Code)] {
+				hidden.Holdings, hidden.TotalKRW = append(hidden.Holdings, h), hidden.TotalKRW.Add(h.EvaluationKRW)
+			}
+		}
+		snap.Holdings = slices.DeleteFunc(snap.Holdings, func(h domain.Holding) bool { return gone[classify.KeyOf(h.Market, h.Code)] })
+		a = analytics.Compute(snap, overrides)
+	}
 	grouped, gates := analytics.GroupByUnderlying(a, follows), Gate(a.Quality)
 	return PortfolioView{
 		SnapshotID: snap.ID, AccountID: snap.AccountID, RulesVersion: RulesVersion,
 		Manual: manual, Assumptions: assumed, Analytics: a,
-		Underlyings: grouped, Gates: gates,
+		Underlyings: grouped, Gates: gates, Hidden: hidden, kept: snap,
 		Concentration: analytics.CheckConcentration(grouped, limits, gates.RuleWarnings.State == Withheld),
 	}, nil
 }

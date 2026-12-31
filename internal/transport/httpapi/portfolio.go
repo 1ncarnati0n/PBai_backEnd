@@ -107,6 +107,12 @@ type deleteLimitInput struct {
 	Underlying string `query:"underlying" required:"true" maxLength:"40"`
 }
 
+type hiddenKey struct {
+	Account string `path:"account" maxLength:"64" doc:"Account id from listAccounts"`
+	Market  string `path:"market" enum:"KR,US"`
+	Code    string `path:"code" pattern:"^[A-Za-z0-9.-]{1,16}$" doc:"Code as listed; stored in upper case"`
+}
+
 func registerPortfolio(api huma.API, d Deps) {
 	view := func(ctx context.Context, v app.PortfolioView, err error) (*PortfolioOutput, error) {
 		if err != nil {
@@ -259,6 +265,26 @@ func registerPortfolio(api huma.API, d Deps) {
 		Summary: "Remove a saved choice so the rules decide what the security follows", Tags: []string{"classification"},
 	}, func(ctx context.Context, in *classificationKey) (*struct{}, error) {
 		if err := d.Portfolio.Unfollow(ctx, domain.Market(in.Market), in.Code); err != nil {
+			return nil, problem(ctx, err)
+		}
+		return nil, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "hideHolding", Method: http.MethodPut, Path: "/api/v1/accounts/{account}/hidden/{market}/{code}",
+		Summary: "Leave a holding out of the account's figures; stored snapshots do not change", Tags: []string{"portfolio"},
+	}, func(ctx context.Context, in *hiddenKey) (*struct{}, error) {
+		if err := d.Portfolio.Hide(ctx, in.Account, domain.Market(in.Market), in.Code); err != nil {
+			return nil, problem(ctx, err)
+		}
+		return nil, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "unhideHolding", Method: http.MethodDelete, Path: "/api/v1/accounts/{account}/hidden/{market}/{code}",
+		Summary: "Count a hidden holding again", Tags: []string{"portfolio"},
+	}, func(ctx context.Context, in *hiddenKey) (*struct{}, error) {
+		if err := d.Portfolio.Unhide(ctx, in.Account, domain.Market(in.Market), in.Code); err != nil {
 			return nil, problem(ctx, err)
 		}
 		return nil, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +64,7 @@ type record struct {
 	snapshotID string
 	listed     []domain.Transaction // as the provider gives them
 	rows       []domain.Transaction // to add up: shares moved in or out written as trades and cash
-	valued     []time.Time          // when moves that rest on a close were booked
+	valued     []domain.Transaction // the moves that rest on a close, as listed
 	truncated  bool
 	fees       []domain.Commission
 	at         time.Time
@@ -104,11 +105,28 @@ func (s *Ledger) read(ctx context.Context, accountID string) (PortfolioView, rec
 	return snap, r, err
 }
 
+// aside is the record as if what the user hid were kept elsewhere. views are
+// the snapshots its figures are held against, oldest first.
+func (r record) aside(views ...PortfolioView) record {
+	seen, hidden := make([]analytics.Aside, len(views)), map[classify.Key]bool{}
+	for i, v := range views {
+		seen[i] = analytics.Aside{At: v.AsOf, FxUSDKRW: v.FxUSDKRW, Holdings: v.Hidden.Holdings}
+		for _, h := range v.Hidden.Holdings {
+			hidden[classify.KeyOf(h.Market, h.Code)] = true
+		}
+	}
+	r.rows = analytics.SetAside(r.rows, seen...)
+	r.valued = slices.DeleteFunc(slices.Clone(r.valued), func(t domain.Transaction) bool { return hidden[classify.KeyOf(t.Market, t.Code)] })
+	return r
+}
+
+// Read gives the record as the provider has it, so what the user hid counts here.
 func (s *Ledger) Read(ctx context.Context, accountID string) (LedgerView, error) {
 	snap, r, err := s.read(ctx, accountID)
 	if err != nil {
 		return LedgerView{}, err
 	}
+	snap.TotalKRW = snap.Hidden.WholeKRW
 
 	l := analytics.ComputeLedger(r.rows, r.at)
 	out := LedgerView{ReadAt: r.at, Truncated: r.truncated, Total: l.Total, Years: l.Years, Notices: []string{}, Fees: r.fees, Entries: make([]LedgerEntry, len(r.listed))}
@@ -124,10 +142,13 @@ func (s *Ledger) Read(ctx context.Context, accountID string) (LedgerView, error)
 	if l.UnknownRows > 0 {
 		out.Notices = append(out.Notices, fmt.Sprintf("종류를 모르는 거래 %d건은 합계에서 뺐습니다", l.UnknownRows))
 	}
+	if n := len(snap.Hidden.Holdings); n > 0 {
+		out.Notices = append(out.Notices, fmt.Sprintf("토스 기록 그대로라, 숨긴 종목 %d개도 여기서는 셉니다", n))
+	}
 	out.Gain = gain(snap, r)
 
 	names := map[classify.Key]string{}
-	for _, h := range snap.Holdings {
+	for _, h := range slices.Concat(snap.Holdings, snap.Hidden.Holdings) {
 		names[classify.KeyOf(h.Market, h.Code)] = h.Name
 	}
 	for i, t := range r.listed {
@@ -190,8 +211,8 @@ func gain(snap PortfolioView, r record) Gain {
 // valuedIn says how many moves booked between two times rest on a close; empty for none.
 func (r record) valuedIn(from, to time.Time) string {
 	n := 0
-	for _, at := range r.valued {
-		if at.After(from) && !at.After(to) {
+	for _, t := range r.valued {
+		if t.At.After(from) && !t.At.After(to) {
 			n++
 		}
 	}
@@ -222,7 +243,7 @@ func (s *Ledger) record(ctx context.Context, acc domain.Account, snap PortfolioV
 			slog.WarnContext(ctx, "no commission rates", "err", err)
 			fees = nil
 		}
-		booked, valued := analytics.BookMoves(rows, snap.Holdings, snap.AsOf, func(t domain.Transaction) *decimal.Decimal { return s.closeOn(ctx, t) })
+		booked, valued := analytics.BookMoves(rows, slices.Concat(snap.Holdings, snap.Hidden.Holdings), snap.AsOf, func(t domain.Transaction) *decimal.Decimal { return s.closeOn(ctx, t) })
 		r := record{snapshotID: snap.SnapshotID, listed: rows, rows: booked, valued: valued, truncated: truncated, fees: append([]domain.Commission{}, fees...), at: at}
 		s.mu.Lock()
 		s.last[acc.ID] = r
