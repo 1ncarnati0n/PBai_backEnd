@@ -10,7 +10,7 @@
 2. **계산이 먼저, AI가 나중이다.** 에이전트는 서버가 계산한 값만 인용한다. 부를 계산이 있어야 쓸모가 있다.
 3. **전략을 갱신하려면 검증 장치가 먼저 있어야 한다.** 백테스트와 시도 기록 없이 AI가 전략을 바꾸면 우연을 고른다.
 
-근거: 브랜치 `research/resume-books`의 `docs/research/wealth-methods-2026.md`, `quant-evidence.md`, `ai-critique.md`, `tutor-learning.md`.
+근거: `docs/research/`의 `wealth-methods-2026.md`, `quant-evidence.md`, `ai-critique.md`, `tutor-learning.md`.
 
 ## 끝난 것
 

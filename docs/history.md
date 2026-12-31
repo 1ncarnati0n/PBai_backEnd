@@ -30,7 +30,6 @@
   - 자료: 기존 일봉 묶음 정리. 토스 체결과 KIS 국내 분봉 실전 검증. 미국 배당락일은 배당만큼 하락으로 보인다. 미국 보유 종목의 원화 손익은 오늘 환율로 환산한다. 환율을 못 받으면 1400으로 대신한다(추정으로 표시).
   - 화면: 관심종목 순서 바꾸기와 영문 이름 검색. 열려 있는 화면에 새 기록 알리기.
   - 기록: 미결제 거래의 정확한 기간 귀속은 기장 이후에만 확인할 수 있다. 성과 수치는 토스 실계좌로 확인하지 않았다. 한도 변경 이력.
-  - 브랜치 `research/resume-books`는 `stage`에 합치지 않았다.
 - Rust · GPUI 앱은 태그 `legacy-rust`(`e14f896`)에만 남아 있다. 원격 브랜치 `rune/*`는 Rust 시절 것이다.
 
 ## 2. 새 폴더에서 시작하기
@@ -51,7 +50,7 @@ cd ../PBai_front && pnpm install && pnpm exec playwright install chromium && pnp
 - **필요한 도구:** Go 1.27, sqlc 1.31, goose 3.30, Node 22 이상, pnpm 10, GNU make.
   - Mac은 `brew install go sqlc goose pnpm`으로 설치한다.
   - WSL 설치 절차는 백엔드 README에 있다.
-- **WSL에서는 아직 한 번도 돌려 보지 않았다.** 처음 돌릴 때는 Playwright 시스템 라이브러리(`playwright install-deps chromium`)부터 확인한다.
+- **WSL(Ubuntu 24.04)에서도 2026-12-20에 `make verify`와 `pnpm verify`(e2e 포함)를 통과했다.** sudo가 없으면 Go를 홈 아래(예: `~/.local/go`)에 풀고 PATH에 넣는다. Playwright 시스템 라이브러리는 따로 설치하지 않아도 됐다.
 - **원래 Mac에서는 백엔드 로컬 폴더 이름이 `xDev/PBai`다.** 그 폴더에서 프론트를 돌릴 때는 `PBAI_BACKEND_DIR=../PBai`를 준다.
 
 ## 3. 어떻게 여기까지 왔나
@@ -133,21 +132,43 @@ cd ../PBai_front && pnpm install && pnpm exec playwright install chromium && pnp
 > - Rust의 **공식 · 휴리스틱**(분류 키워드, 대체 환율 1400, 반올림 기준, 적립금 배분식, 리밸런싱 수식, 대조 기댓값)은 **옮기지 않는다**.
 > - **도메인 개념**(두 트랙, 자산군, 투자 원칙)과 **기능**(리밸런싱, 퀀트, 백테스트, 기간 전략)은 유지한다. 규칙은 교과서와 과학적 근거에 기대어 새로 정한다.
 > - 완료 기준은 "Rust 대조 기댓값 통과"에서 새로 정한다(제품 시나리오 등).
-> - 조사 완료(2026-12-20), 사용자 결정 대기: architecture-spine · quant-evidence · paleologo-notes · price-adjustment · ai-critique · judgment-record (`docs/research/README.md`). 결정이 나면 ARCHITECTURE §2 · §7 · §9와 CLAUDE.md를 한 번에 고친다.
+> - 조사 완료(2026-12-20), 사용자 결정 대기: architecture-spine · quant-evidence · paleologo-notes · price-adjustment · ai-critique · judgment-record · practitioner-books-notes · afml-notes · factor-ml-notes · allocation-theory-notes · tutor-learning (`docs/research/README.md`). 결정이 나면 ARCHITECTURE §2 · §7 · §9와 CLAUDE.md를 한 번에 고친다.
 > - 보고서 사이에서 바로잡은 것:
 >   - 토스 OpenAPI 1.2.32에 `GET /api/v1/transactions`(BUY · SELL · DEPOSIT · WITHDRAWAL · DIVIDEND)가 있다(직접 확인). broker-apis.md에는 빠져 있다.
 >   - 백테스트는 시도 횟수만이 아니라 모든 변형의 수익 시계열을 남겨야 한다(paleologo-notes가 quant-evidence A5를 고침).
 >   - architecture-spine의 판단 일지 출처 일부(Kahneman 일지 권고, GJ Open 해소 기준 사전 고정, Mellers 수치)는 judgment-record에서 확인되지 않았다.
 > - 실무서 4권(Hilpisch 3권, Karasan) 조사도 끝났다: `practitioner-books-notes.md`. 결과 숫자는 근거로 쓰지 않고, EWMA 변동성 · VaR 사후검증 · t+1 체결 · 단순 기준 비교를 가져온다.
 > - **새 방향(사용자, 2026-12-20):** 에이전트가 개인 재무 자문만이 아니라 퀀트 투자와 금융수학을 **가르친다**(앱 안의 튜터 역할 + 개발하면서 배우기).
-> - **WSL2로 옮기느라 멈춘 조사 (2026-12-20). 다시 띄워야 한다. 보고서는 아직 하나도 쓰이지 않았다.**
->   - `afml-notes.md`: López de Prado AFML. 백테스트 엔진이 강제 · 저장할 것(DSR · PBO · CPCV · 엠바고)과 RAS의 관계, HRP 대 1/N, 메타 라벨링의 범위.
->   - `factor-ml-notes.md`: Bali–Engle–Murray EAP · Coqueret–Guida MLFI · Grinold–Kahn(책 없음, 2차 자료). 포트폴리오 정렬 · Fama–MacBeth를 작은 유니버스에서 쓸 수 있는지, 기본 법칙의 breadth, 종목 선정 연구 플랫폼으로 범위를 넓힐지.
->   - `allocation-theory-notes.md`: Nagel(PDF) · Palomar(온라인 무료 전문). 10~30종목 롱온리에서 표본 밖으로 견고한 배분법, 공분산 추정에 필요한 기간, 무작위 다중 백테스트.
->   - `tutor-learning.md`: AI 튜터 · 학습과학 근거(Bastani, Kestin, 풀이 예제 효과, 인출 연습, 전문성 역전), 튜터 역할의 허용 · 금지, 학습 기록, 커리큘럼 초안.
->   - 공통 질문: 그대로 쓸 것 / 범위 확장이 필요한 것(자료 · 인프라) / 앞선 조사를 고치는 것 / 계산 종류와 자료가 없을 때의 관문 동작 / 학습 모듈로 쓸 만한가(선수 수학, 대응 모듈, 읽을 절).
->   - 붙여 준 추천 목록의 주장(NYU · EPFL FIN-607 · HKUST · 베이징대 · FIU · Stevens 강의 채택, 한국어판)은 미확인이다. 조사하던 에이전트가 FIU 채택은 확인했다고 남겼지만, 본 세션이 직접 보지 않았다.
->   - 책 원본은 `docs/ref/`에 있고 git에서 뺐다(저작권). **새 컴퓨터로 직접 복사해야 한다.** 본문 텍스트 변환은 세션 임시 폴더에서 했으므로 다시 해야 한다. EPUB은 압축을 풀어 xhtml을 텍스트로 바꾸고, PDF는 `pdftotext`(poppler)를 쓰면 된다.
+> - **멈췄던 조사 4건을 WSL2에서 다시 돌려 끝냈다 (2026-12-20). 사용자 결정 대기.** 책 4권(AFML · EAP · MLFI · Nagel)은 각 보고서 §2에 장별로 정독 / 훑음 / 안 읽음을 적었다. 본 세션이 직접 대조한 것: 보고서마다 핵심 인용 2~5개를 변환 텍스트에서(EAP · AFML · MLFI · Nagel), Bastani · Kestin 수치를 논문 전문 사본에서, Palomar 표 12.1 · §3.2 · §7.5.1을 온라인판에서, 기본 법칙 · 유효 관측 수 산술. 나머지 인용은 조사 에이전트의 확인이다.
+>   - `afml-notes.md`: CPCV · 퍼징 · 엠바고는 모수를 적합하는 변형에만 쓰고, 고정 규칙 변형은 PBO로 본다. DSR · PBO · RAS 모두 T×N 수익 행렬이 필요하다(A5 보강). 기본 깎기는 RAS + Lo 구간, PSR/DSR은 펼침, PBO는 변형 10개 이상일 때. HRP는 가중치 기본값 기각 · 군집 표시 채택(책의 몬테카를로에 1/N 비교가 없다). 메타 라벨링은 범위 밖. 책(L8683, 본 세션 확인)의 C(16,8)=12,780은 12,870의 오기다(PBO 논문도 같다는 것은 조사 에이전트 보고).
+>   - `factor-ml-notes.md`(EAP + MLFI · Grinold–Kahn): 보유 10~30종목으로 정렬 · Fama–MacBeth · ML 팩터 모형을 돌리는 것은 기각(`withheld`). 넓은 시장에서 추정하고 보유 종목은 노출만 읽는다. 20종목 · 연 1회 갱신 · IC 0.03 · TC 0.5(모두 가정값)면 IR≈0.067이고 t=2 검출에 약 890년. 종목 선정 연구 플랫폼으로 넓히는 것은 지금은 권하지 않는다.
+>   - `allocation-theory-notes.md`(Nagel + Palomar 온라인판): 평균을 쓰는 MV(기각)와 공분산만 쓰는 위험 기반 배분(1/N · 역변동성 · ERC · 롱온리 최소분산, 참고 배분)을 나눈다. HRP는 보류(Palomar 표 12.1 샤프: HRP 0.91, 1/N 1.01, 역분산 1.04). 공분산은 통용 어림값 T≈10N, 반감기 63일이면 N≥19에서 `estimated`. 무작위 다중 백테스트는 종목 풀 자료가 생기기 전에는 `withheld`.
+>   - `tutor-learning.md`: Bastani(도움 없는 시험 점수에서 제한 없는 GPT −0.054, 안전장치 튜터 −0.004 유의하지 않음, 대조군 평균 0.321), Kestin(AI 튜터 0.63 SD, 천장 보정 0.73~1.3, 지연 시험 없음). 튜터가 말하는 숫자는 관문을 통과한 Go 계산값에서만 온다. 학습 기록은 원시 시도 단위로 남긴다. 커리큘럼 초안이 있다.
+>   - 강의 채택 주장(조사 에이전트가 확인, 본 세션은 직접 보지 않았다): FIU(AFML) · 베이징대(Nagel)는 원문 확인, EPFL FIN-607은 AFML이 아니라 EAP(요약기 경유), NYU · HKUST는 검색 요약, Stevens · 한국어판은 미확인.
+>   - 보고서 사이에서 맞춘 것:
+>     - HRP: afml-notes는 "가중치 기각 · 군집 표시 채택", allocation-theory-notes는 "보류"다. 둘을 합치면 **HRP 가중치는 기본값으로 두지 않는다.** 군집 표시(집중도 진단)를 넣을지는 사용자 결정이다.
+>     - 검증 방식 충돌: AFML 12.2.1은 워크포워드가 쉽게 과적합된다고 하고, paleologo-notes §7(EQI)은 교차검증이 부적합하고 워크포워드가 기본이라고 한다. afml-notes는 "워크포워드 기본 + 시도 기록, CPCV는 모수를 적합하는 변형에만"으로 정리했다. 사용자 결정 대기.
+>   - 남은 것: 각 보고서의 "미확인" 절. 노트가 이미 있는 6권(Paleologo 2권, Hilpisch 3권, Karasan)은 이때 다시 읽지 않았다(2026-12-21 2차 보강에서 읽음).
+>   - 책 원본은 `docs/refBooks/`에 있고 git에서 뺐다(저작권). **새 컴퓨터로 직접 복사해야 한다.** 본문 텍스트는 `docs/research/tools/make-texts.sh <임시 폴더>`로 다시 만든다(저장소 밖에 쓴다. 책이 다른 곳에 있으면 `REFBOOKS=`). EPUB은 OPF spine 순서로 xhtml을 텍스트로 바꾸고(AFML · MLFI는 수식이 그림이라 `[img: …]`로 그림 경로를 남긴다), PDF는 pypdf 7.4.2로 쪽마다 `[p. N]`을 붙인다. 보고서의 줄 번호는 이 텍스트 기준이며, 같은 스크립트로 다시 만들면 줄 단위로 같다(2026-12-20 확인).
+> - **2차 보강: 책 10권을 끝까지 다시 읽고, 2025년 이후 퀀트 경향을 조사했다 (2026-12-21). 사용자 결정 대기.**
+>   - 범위: 1차가 잘라 읽거나 건너뛴 장을 조사 에이전트 15개가 끝까지 읽었다(이 밖에 동향 조사 2개와 튜터 원문 대조 1개, 모두 18개 · sonnet · medium). 책을 다룬 보고서마다 맨 앞에 "0-1. 2차 보강으로 바뀐 것"을, 끝에 "보강 —" 절을 붙였다. 1차 판정과 다르면 0-1 절을 따른다. 본 세션은 보강마다 근거 줄 3~6곳을 변환 텍스트나 원본 xhtml에서 직접 대조했고(각 0-1 절 끝에 목록), 어긋난 곳은 없었다. 해석 하나(MLFI 서문 L2080의 범위 선언)는 본 세션이 바로잡았다. 한계: AIF는 필터 없이 정독한 곳이 약 3,500줄이고, 그림과 책 코드 실행은 대부분 하지 않았다.
+>   - 새 보고서 `quant-trends-2026.md`: 기존 판정을 뒤집은 자료는 없다. 새 관문 후보는 두 가지다. ① 시점 일치 자료와 미래 정보 차단을 DSR과 **별개의** 관문으로 둔다. ② 에이전트가 인용하는 숫자마다 기간 · 단위 · 기준 일치를 코드로 검사한다. 비용은 백테스트 엔진의 기본값으로 넣는다. LLM 수익 예측은 `withheld`.
+>   - **바로잡음:** 토스 OpenAPI 1.2.32에 `/api/v1/stocks/all`과 상장폐지 항목(`DELISTED` · `delistDate`)이 있다(본 세션이 명세에서 확인). `factor-ml-notes` §3.3의 "항목 없음"은 누락이다. 다만 상장폐지 종목의 과거 일봉과 공시일이 있는 재무는 여전히 없다.
+>   - 바뀌거나 새로 붙은 판정(자세한 것은 각 0-1 절):
+>     - **반감기 정의:** EQI 안에서 K^h=½와 exp(−s/τ) 두 가지가 섞여 쓰인다(본 세션 확인). PBai는 `half_life`를 K^h=½로 명시한다(63일 → N_eff≈182, N≥19에서 `estimated`). 상관용 반감기는 변동성용보다 길게 따로 둔다.
+>     - **팩터는 롱온리 수익원이 아니라 위험 · 특성 표시다.** 대형주 구간에서 가치 · 고유변동성 효과는 유의하지 않다. 모멘텀 롱 다리 비중은 EW 약 55%, VW 약 30~43%다(1차의 "대부분 패자 쪽"은 가중 방식을 섞은 비교였다). 일봉 계산 규칙(베타 12개월 · 최소 200일, 모멘텀 9/11개월, Amihud 최소 일수)을 채택한다.
+>     - **검증 방식 충돌은 강조점의 차이다.** EQI도 완충 구간을 둔 CV와 "CV 후 워크포워드"를 쓴다. 위 "검증 방식 충돌" 항목의 paleologo-notes §7 요약은 1차 표현이 셌던 것이다. RAS 스누핑 항 √(2lnN/T)는 EQI 표 8.2로 확인했다.
+>     - **APM 집중 한도 CPR²/N의 N은 후보 유니버스 크기**다. 손익분기 상한이지 권고값이 아니다. 시장 노출: 종목이 적고 샤프가 중간이면 노출을 두라는 것이 원문의 조건이다.
+>     - **실무서 결과 다수가 단순 기준선을 못 넘는다**(다수 클래스, 매수보유, 항상 숏). 책 안 결함 목록은 학습 문항 소재로 쓴다. VaR 사후검증과 EWMA 기본값은 MLRisk가 근거가 아니다(이항분포 · Paleologo · RiskMetrics로 옮긴다). 일봉 유동성 지표(Amihud · Corwin–Schultz · Roll)는 MLRisk ch.7과 AFML ch.19에 있다.
+>     - MLFI 식 12.1~12.3은 비음수 제약이 없어 롱온리가 아니다. 책의 DSR 구현은 Bailey–López de Prado 원문과 다르다. Ledoit–Wolf 축소 강도는 1/T²(Nagel 보강).
+>     - 합성 자료(RLF GAN, MLRisk ch.10)는 무작위 다중 백테스트 · 합성 횡단면 실습에 쓸 수 없다.
+>     - `tutor-learning.md`: Dunlosky 등급은 초록에 있다(높음: 인출 · 분산 연습). Barbieri의 I²≈94%는 예비 포스터 값이다. 확장 간격은 균등 간격보다 낫지 않다(Latimier). 자본시장법 제7조 제3항은 2024-08-14부터 "개별성 없는 조언" 문구이고, 양방향 유료 영업은 투자자문업이다(금융위 보도자료, 본 세션 확인). 1인 사용 도구는 해당 가능성이 낮다는 결론은 유지한다.
+>   - 남은 것: 각 보고서 보강 절의 "남은 미확인"(그림, 책 코드 실행, 한국 비용 · 세금 · 팩터 시계열, 토스 · KIS 일봉의 거래대금 · 상장주식수 필드). 책 텍스트 재생성은 `docs/research/tools/make-texts.sh`(10권 모두, pymupdf로 PDF 쪽 그림은 `pdfpage.py`).
+> - **제품 목표와 방법론 조사 (2026-12-24).** 사용자가 말한 목표: 개인 자산운용 시스템 + 투자 교육 + 책 · 최신 연구로 전략을 스스로 갱신. 손실 한도는 시스템이 관리한다(사용자 결정). 적극적 투자는 규칙으로 검증할 수 있는 전략만 본다(사용자 결정). 결과는 `docs/research/wealth-methods-2026.md`, 사용자 결정 대기는 그 문서의 "사용자가 정할 것".
+> - **사용자 결정 (2026-12-21, 2차 보강 질문 6개에 대해):**
+>   - 정함: ① `half_life`는 λ^h = ½로 정의하고 변동성용 · 상관용을 따로 둔다. ③ 시점 일치 관문과 숫자 인용의 기간 · 단위 · 기준 일치 검사를 관문 규칙에 넣는다. 둘 다 ARCHITECTURE §9-5에 적었다(§9-9 결정 4 · 5). 코드(`app.Gate` 규칙)는 아직 비어 있다.
+>   - 실행: ⑥ 한국 투자자의 거래 비용 · 세금 조사 → `docs/research/trading-costs-kr.md`(조사 에이전트 2개, sonnet · medium). 핵심: 코스피 · 코스닥 주식 매도 0.20%(대통령령 제36001호로 2026-01-01 환원, 본 세션이 법령정보센터 원문 확인), KIS 국내 편도 약 1.8bp · 미국 0.25%(공식 수수료표 확인), 토스 미국 약 0.1% · 환전 정규 시간 약 5bp(검색 요약), SEC Fee 2026-04-04부터 0.206bp, 해외 양도세는 국내 · 국외 합산 250만 원 공제 후 22%를 연 단위로(국세청 확인). 비용은 날짜 붙은 설정 표로 둔다. 사용자 결정 대기: 주 증권사, 환전 비용을 붙일 자리, 세금 입력을 받을지.
+>   - 보류(사용자가 아직 모르겠다고 함): ② 팩터 노출을 위험 · 특성 표시로만 보일지, ④ 백테스트 기본 검증을 워크포워드로 하고 CV는 완충 구간을 둔 형태로만 둘지, ⑤ 실무서의 책 안 결함 목록을 튜터 문항 소재로 쓸지.
 > - 그 전까지 아래 "단계 1" 목록과 [이전 목록](port-inventory.md)은 **참고용**이다. port-inventory §7의 버그 목록은 반복하지 말아야 할 교훈으로 유지한다.
 
 **2026-12-28 시세 · 국내외 백테스트 · 퀀트와 연구 검증**
@@ -265,7 +286,7 @@ cd ../PBai_front && pnpm install && pnpm exec playwright install chromium && pnp
 - **상한을 올리는 저장은 확인을 받는다(428).** 같은 잔액으로 옛 규칙과 새 규칙을 견주므로 잔액이 변한 것은 올림으로 치지 않는다. 칸을 비웠다가 다시 채워도 마지막으로 계산됐던 규칙과 견준다. 자료가 없어 계산할 수 없으면 바뀐 방향으로 판단한다.
 - 전략 갱신: 조사 · 검증 · 모의 운용은 자동으로 할 수 있고, 실제 적용은 언제나 사용자가 승인한다. 2026-12-25부터 전략 화면이 이 값을 쓴다(`strategyUpdatesRun`이 true).
 - 세금 한도는 코드가 아니라 날짜가 붙은 표 `internal/app/taxlimits.json`에 있다. 2026년 값이고 2026-12-24에 확인했다. **해가 바뀌면 다시 확인해 새 행을 더한다.** ISA는 지난해에서 넘어온 한도를 모른다.
-- 근거는 브랜치 `research/resume-books`의 `docs/research/wealth-methods-2026.md`다.
+- 근거는 `docs/research/wealth-methods-2026.md`다.
 - 남은 것: 급락 중 표시와 상한을 올리기 전 대기 기간(조사에서 제안, 기간의 근거는 없음), 상한을 보유 화면의 경고에 잇기, 연금 계좌의 종목별 입력, IRP 위험자산 70% 한도 확인.
 
 **2026-12-23 자산 추이:**
@@ -448,7 +469,6 @@ cd ../PBai_front && pnpm install && pnpm exec playwright install chromium && pnp
 
 **아직 하지 않은 것**
 - GitHub Actions CI(백엔드 `make verify`, 프론트 `pnpm verify`), `main` 브랜치 보호.
-- WSL에서 실행해 보기.
 - 원격 브랜치 `rewrite/go-svelte` 정리. 지금은 `main`과 같은 커밋이라 지워도 된다.
 - 원래 Mac의 `target/` 폴더(6.9GB, Rust 빌드 결과). 사용자가 직접 지운다.
 - 원래 Mac의 `data/mock/pbai.db`에 수동 확인 때 남긴 `manual-check` 레이아웃 행. 지워도 영향이 없다.
