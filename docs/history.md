@@ -120,6 +120,7 @@ cd ../PBai_front && pnpm install && pnpm exec playwright install chromium && pnp
 | sqlc sqlite | `RETURNING` 별칭, 다중 `ON CONFLICT`, `LIMIT ? OFFSET ?` 이름 추론에 문제가 있어 이런 문법은 피한다. `STRICT` 테이블은 문제없다 |
 | Go 모듈 | `github.com/1ncarnati0n/PBai_backEnd`(대문자 포함) |
 | 레이아웃 저장 | 프론트는 저장된 레이아웃을 읽기 전에는 저장하지 않는다(`canSave`). 읽기에 실패했을 때 기본 레이아웃이 사용자 레이아웃을 덮어쓰지 않게 하기 위해서다 |
+| openapi-fetch | 실패했는지는 `response.ok`나 `data`로 가린다. 본문이 없는 오류는 `error`도 비어 있다. 백엔드만 꺼지면 `pnpm dev`의 프록시가 그렇게(502) 답해서, 레이아웃 저장이 실패를 "저장됨"으로 알렸다(2026-12-31에 고침). 연결이 아예 안 되면 예외가 난다 |
 | lightweight-charts | 차트를 붙일 때 NOTICE 문구와 `attributionLogo`를 반드시 표시한다(라이선스 조건) |
 
 ## 6. 다음 할 일
