@@ -12,7 +12,7 @@ PBai의 Go API 서버다. 프론트는 별도 저장소 [PBai_front](https://git
 
 ## 브랜치 (2026-12-31 결정)
 
-작업 브랜치 → `stage` → `main`. 실계좌(LIVE)와 유료 AI는 `main`에서만 쓰고, `stage`와 작업 브랜치는 모의 자료(MOCK)와 지어낸 AI 답으로만 돈다. 혼자 개발하므로 PR은 만들지 않는다. 두 저장소가 같다. `make dev`는 `main`이 아니면 `.env`가 `live`여도 MOCK으로 띄운다.
+작업 브랜치 → `stage` → `main`. 실계좌(LIVE)와 유료 AI는 `main`에서만 쓰고, `stage`와 작업 브랜치는 모의 자료(MOCK)와 지어낸 AI 답으로만 돈다. 혼자 개발하므로 PR은 만들지 않는다. 두 저장소가 같다.
 
 - **작업 브랜치:** `stage`에서 따서 고치고 커밋한다(이름은 자유). `make verify`를 통과하면 `git merge --ff-only`로 `stage`에 합쳐 push하고 브랜치를 지운다. 사용자가 `stage`를 띄워 보고 있으면 그 폴더의 브랜치를 바꾸지 말고 `git worktree`로 따로 연다.
 - **`stage`:** 사용자가 모의 자료로 보며 검토하는 버전이다. 여기서 바로 고치지 않는다.
