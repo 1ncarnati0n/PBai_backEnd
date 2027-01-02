@@ -33,7 +33,8 @@ func (p *Provider) Minutes(ctx context.Context, m domain.Market, code string, pa
 			if c.Currency != m.Currency() || c.Open == nil || c.High == nil || c.Low == nil || c.Close == nil || c.Volume == nil {
 				return nil, marketdata.ErrUpstream
 			}
-			out = append(out, domain.Minute{At: c.Time.UTC(), Open: *c.Open, High: *c.High, Low: *c.Low, Close: *c.Close, Volume: *c.Volume})
+			// Toss stamps a minute with its end.
+			out = append(out, domain.Minute{At: c.Time.Add(-time.Minute).UTC(), Open: *c.Open, High: *c.High, Low: *c.Low, Close: *c.Close, Volume: *c.Volume})
 		}
 		if page.Next == nil || len(page.Candles) == 0 {
 			break

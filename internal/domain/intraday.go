@@ -6,7 +6,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Timestamps are instants. Never pass intraday prices into the daily indicators.
+// At is the instant the candle begins. Never pass intraday prices into the daily indicators.
 type Minute struct {
 	At     time.Time       `json:"at"`
 	Open   decimal.Decimal `json:"open"`
